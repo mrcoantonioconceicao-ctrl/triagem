@@ -1,0 +1,474 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, Type, type Schema } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const MAX_CHARS_PER_EDITAL = 2500;
+const TRIAGEM_MODEL = 'gemini-3.1-flash-lite';
+
+type EsferaValida = 'FEDERAL' | 'ESTADUAL' | 'MUNICIPAL' | 'NAO_INFORMADO';
+
+interface TriagemResultado {
+  uf: string;
+  esfera: EsferaValida;
+  valor_estimado: number;
+  objeto_resumido: string;
+  match_escopo: boolean;
+}
+
+interface EditalTriagemPayload {
+  id: string;
+  numero_pncp?: string;
+  orgao?: string;
+  modalidade?: string;
+  data_publicacao?: string;
+  origem?: 'PNCP_BASE' | 'PNCP_API' | 'LOTE_COLADO';
+  texto: string;
+}
+
+const TRIAGEM_RESPONSE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    uf: {
+      type: Type.STRING,
+      description: 'Sigla da UF com 2 letras maiúsculas (ex: SP, MG, DF) ou NAO_INFORMADO se não constar no texto.',
+    },
+    esfera: {
+      type: Type.STRING,
+      enum: ['FEDERAL', 'ESTADUAL', 'MUNICIPAL', 'NAO_INFORMADO'],
+      description: 'Esfera administrativa do órgão licitante.',
+    },
+    valor_estimado: {
+      type: Type.NUMBER,
+      description: 'Valor total estimado da contratação em reais (número decimal, ou 0 se não informado).',
+    },
+    objeto_resumido: {
+      type: Type.STRING,
+      description: 'Resumo direto e objetivo do objeto da licitação em até 180 caracteres.',
+    },
+    match_escopo: {
+      type: Type.BOOLEAN,
+      description: 'true se o objeto for aderente aos CNAEs e atividades da empresa, false caso contrário.',
+    },
+  },
+  required: ['uf', 'esfera', 'valor_estimado', 'objeto_resumido', 'match_escopo'],
+};
+
+function stripMarkdownFences(raw: string): string {
+  let cleaned = raw.trim();
+  // Remove opening ```json or ``` fences and closing ``` fences
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '');
+  cleaned = cleaned.replace(/\s*```$/i, '');
+  return cleaned.trim();
+}
+
+function parseSafeTriagemJson(rawText: string): TriagemResultado {
+  const stripped = stripMarkdownFences(rawText);
+  let jsonCandidate = stripped;
+
+  if (!jsonCandidate.startsWith('{')) {
+    const firstBrace = jsonCandidate.indexOf('{');
+    const lastBrace = jsonCandidate.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      jsonCandidate = jsonCandidate.slice(firstBrace, lastBrace + 1);
+    }
+  }
+
+  const parsed: unknown = JSON.parse(jsonCandidate);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Resposta da IA não retornou um objeto JSON válido.');
+  }
+
+  const record = parsed as Record<string, unknown>;
+
+  const ufRaw = typeof record.uf === 'string' ? record.uf.trim().toUpperCase() : '';
+  const uf = /^[A-Z]{2}$/.test(ufRaw) ? ufRaw : ufRaw === 'NAO_INFORMADO' || !ufRaw ? 'NAO_INFORMADO' : ufRaw.slice(0, 14);
+
+  const esferaRaw = typeof record.esfera === 'string' ? record.esfera.trim().toUpperCase() : '';
+  const esferasPermitidas: EsferaValida[] = ['FEDERAL', 'ESTADUAL', 'MUNICIPAL', 'NAO_INFORMADO'];
+  const esfera: EsferaValida = esferasPermitidas.includes(esferaRaw as EsferaValida)
+    ? (esferaRaw as EsferaValida)
+    : 'NAO_INFORMADO';
+
+  const valorNum = typeof record.valor_estimado === 'number'
+    ? record.valor_estimado
+    : Number(String(record.valor_estimado ?? '0').replace(/[^\d.,-]/g, '').replace(',', '.'));
+  const valor_estimado = Number.isFinite(valorNum) && valorNum >= 0 ? valorNum : 0;
+
+  const objeto_resumido =
+    typeof record.objeto_resumido === 'string' && record.objeto_resumido.trim().length > 0
+      ? record.objeto_resumido.trim()
+      : 'Objeto não especificado no trecho analisado.';
+
+  if (typeof record.match_escopo !== 'boolean') {
+    throw new Error('Campo obrigatório match_escopo ausente ou inválido no JSON retornado.');
+  }
+
+  return {
+    uf,
+    esfera,
+    valor_estimado,
+    objeto_resumido,
+    match_escopo: record.match_escopo,
+  };
+}
+
+function mapEsferaPncp(esferaId: unknown, razaoSocial: string): EsferaValida {
+  const code = typeof esferaId === 'string' ? esferaId.trim().toUpperCase() : '';
+  if (code === 'F') return 'FEDERAL';
+  if (code === 'E' || code === 'D') return 'ESTADUAL';
+  if (code === 'M') return 'MUNICIPAL';
+
+  const nome = razaoSocial.toUpperCase();
+  if (nome.includes('MINISTERIO') || nome.includes('MINISTÉRIO') || nome.includes('FEDERAL') || nome.includes('UNIAO')) {
+    return 'FEDERAL';
+  }
+  if (nome.includes('PREFEITURA') || nome.includes('MUNICIPIO') || nome.includes('MUNICÍPIO') || nome.includes('CAMARA MUNICIPAL')) {
+    return 'MUNICIPAL';
+  }
+  if (nome.includes('ESTADO') || nome.includes('ESTADUAL') || nome.includes('SECRETARIA DE ESTADO')) {
+    return 'ESTADUAL';
+  }
+  return 'NAO_INFORMADO';
+}
+
+function formatDateYYYYMMDD(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}${m}${d}`;
+}
+
+async function runWithRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = msg.includes('429') || msg.includes('503') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('UNAVAILABLE');
+      if (!isTransient || attempt === maxRetries) {
+        throw err;
+      }
+      const delayMs = 450 * Math.pow(2, attempt);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastError;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      results[current] = await worker(items[current], current);
+    }
+  }
+
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '5mb' }));
+
+  // Camada 1: Consulta estruturada à API oficial do PNCP
+  app.post('/api/pncp/buscar', async (req: Request, res: Response) => {
+    const start = performance.now();
+    try {
+      const body = (req.body ?? {}) as {
+        dataInicial?: string;
+        dataFinal?: string;
+        uf?: string;
+        codigoModalidadeContratacao?: number;
+        pagina?: number;
+        tamanhoPagina?: number;
+      };
+
+      const hoje = new Date();
+      const quinzeDiasAtras = new Date(hoje.getTime() - 15 * 24 * 60 * 60 * 1000);
+
+      const dataInicial = (body.dataInicial || formatDateYYYYMMDD(quinzeDiasAtras)).replace(/\D/g, '').slice(0, 8);
+      const dataFinal = (body.dataFinal || formatDateYYYYMMDD(hoje)).replace(/\D/g, '').slice(0, 8);
+      const modalidade = Number(body.codigoModalidadeContratacao) || 6; // 6 = Pregão Eletrônico
+      const pagina = Math.max(1, Number(body.pagina) || 1);
+      const tamanhoPagina = Math.min(50, Math.max(1, Number(body.tamanhoPagina) || 10));
+
+      const params = new URLSearchParams({
+        dataInicial,
+        dataFinal,
+        codigoModalidadeContratacao: String(modalidade),
+        pagina: String(pagina),
+        tamanhoPagina: String(tamanhoPagina),
+      });
+
+      if (body.uf && body.uf !== 'TODAS') {
+        params.set('uf', body.uf.toUpperCase().slice(0, 2));
+      }
+
+      const url = `https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?${params.toString()}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 9000);
+
+      const pncpRes = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'LicitRadar-PNCP-Client/1.0',
+        },
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
+
+      if (!pncpRes.ok) {
+        const errBody = await pncpRes.text().catch(() => '');
+        return res.status(502).json({
+          error: `API PNCP retornou status ${pncpRes.status}. Verifique os parâmetros de consulta ou tente novamente.`,
+          details: errBody.slice(0, 300),
+        });
+      }
+
+      const data = (await pncpRes.json()) as {
+        data?: Array<Record<string, unknown>>;
+        totalRegistros?: number;
+      };
+
+      const rawItems = Array.isArray(data.data) ? data.data : [];
+      const itens = rawItems.map((item, idx) => {
+        const orgaoEntidade = (item.orgaoEntidade ?? {}) as Record<string, unknown>;
+        const unidadeOrgao = (item.unidadeOrgao ?? {}) as Record<string, unknown>;
+        const razaoSocial = String(orgaoEntidade.razaoSocial || 'Órgão Público não identificado');
+        const ufSigla = String(unidadeOrgao.ufSigla || 'NAO_INFORMADO').toUpperCase();
+        const municipio = String(unidadeOrgao.municipioNome || '');
+        const esfera = mapEsferaPncp(orgaoEntidade.esferaId ?? item.esferaId, razaoSocial);
+        const numeroControle = String(item.numeroControlePNCP || `PNCP-${Date.now()}-${idx}`);
+        const modalidadeNome = String(item.modalidadeNome || 'Pregão Eletrônico');
+        const objetoCompra = String(item.objetoCompra || 'Objeto não informado pela API PNCP.');
+        const infoComplementar = item.informacaoComplementar ? String(item.informacaoComplementar) : '';
+        const valorRaw = item.valorTotalEstimado;
+        const valorEstimado = typeof valorRaw === 'number' && Number.isFinite(valorRaw) ? valorRaw : null;
+        const dataPub = String(item.dataPublicacaoPncp || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+        const linkSistema = item.linkSistemaOrigem ? String(item.linkSistemaOrigem) : undefined;
+
+        const textoMontado = [
+          `${modalidadeNome.toUpperCase()} — PNCP ${numeroControle}`,
+          `ÓRGÃO LICITANTE: ${razaoSocial} (${municipio ? `${municipio}/` : ''}${ufSigla}) — ESFERA ${esfera}.`,
+          `DATA PUBLICAÇÃO: ${dataPub}.`,
+          `OBJETO DA CONTRATAÇÃO: ${objetoCompra}`,
+          valorEstimado !== null ? `VALOR TOTAL ESTIMADO: R$ ${valorEstimado.toFixed(2)}.` : 'VALOR ESTIMADO: NÃO INFORMADO.',
+          infoComplementar ? `INFORMAÇÕES COMPLEMENTARES: ${infoComplementar}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        return {
+          id: `pncp-${numeroControle.replace(/[^a-zA-Z0-9-]/g, '_')}`,
+          numero_pncp: numeroControle,
+          orgao: razaoSocial,
+          uf: ufSigla,
+          esfera,
+          valor_estimado: valorEstimado,
+          modalidade: modalidadeNome,
+          data_publicacao: dataPub,
+          origem: 'PNCP_API' as const,
+          texto_completo: textoMontado,
+          link_origem: linkSistema,
+        };
+      });
+
+      const tempo_ms = Math.round(performance.now() - start);
+      return res.json({
+        itens,
+        totalRegistros: data.totalRegistros ?? itens.length,
+        pagina,
+        tempo_ms,
+      });
+    } catch (err: unknown) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      return res.status(isAbort ? 504 : 502).json({
+        error: isAbort
+          ? 'Tempo limite excedido ao consultar a API pública do PNCP (9s).'
+          : 'Falha de comunicação com a API pública do PNCP.',
+        details: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // Camada 2: Triagem Rápida em Lote com Gemini (primeiros 2.500 caracteres, temperature: 0, responseSchema estrito)
+  app.post('/api/triagem', async (req: Request, res: Response) => {
+    const batchStart = performance.now();
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({
+        error: 'GEMINI_API_KEY não configurada no ambiente do servidor.',
+      });
+    }
+
+    const body = (req.body ?? {}) as {
+      perfilEmpresa?: {
+        cnaes?: string;
+        atividades?: string;
+      };
+      editais?: EditalTriagemPayload[];
+    };
+
+    const cnaes = (body.perfilEmpresa?.cnaes ?? '').trim();
+    const atividades = (body.perfilEmpresa?.atividades ?? '').trim();
+    const editais = Array.isArray(body.editais) ? body.editais : [];
+
+    if (!cnaes && !atividades) {
+      return res.status(400).json({
+        error: 'Informe ao menos um CNAE ou descrição de atividades no Perfil da Empresa.',
+      });
+    }
+
+    if (editais.length === 0) {
+      return res.status(400).json({
+        error: 'Nenhum edital filtrado foi enviado para triagem.',
+      });
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const systemInstruction = [
+      'Você é um motor de triagem rápida de editais de licitação pública brasileira (B2B).',
+      'Analise exclusivamente os primeiros 2.500 caracteres do edital fornecido e compare com o Perfil da Empresa (CNAEs e atividades de interesse).',
+      'Retorne exclusivamente JSON válido conforme o schema solicitado, sem texto adicional ou explicações jurídicas.',
+      'Regras para os campos:',
+      '- uf: sigla da UF com 2 letras maiúsculas (ex: SP, MG, DF) ou "NAO_INFORMADO".',
+      '- esfera: exatamente "FEDERAL", "ESTADUAL", "MUNICIPAL" ou "NAO_INFORMADO".',
+      '- valor_estimado: número decimal em reais (sem formatação de moeda); use 0 se o valor não constar no trecho.',
+      '- objeto_resumido: síntese objetiva do que está sendo contratado em até 180 caracteres.',
+      '- match_escopo: true somente se o objeto central da licitação tiver aderência direta com os CNAEs ou atividades informadas; false caso contrário.',
+    ].join('\n');
+
+    const resultados = await mapWithConcurrency(editais, 4, async (edital) => {
+      const itemStart = performance.now();
+      const textoOriginal = String(edital.texto ?? '');
+      const trechoEnviado = textoOriginal.slice(0, MAX_CHARS_PER_EDITAL);
+
+      const prompt = [
+        'PERFIL DA EMPRESA LICITANTE:',
+        `CNAEs: ${cnaes || 'Não informado'}`,
+        `Atividades de interesse: ${atividades || 'Não informado'}`,
+        '',
+        'TRECHO DO EDITAL (LIMITADO AOS PRIMEIROS 2.500 CARACTERES):',
+        trechoEnviado,
+      ].join('\n');
+
+      try {
+        const response = await runWithRetry(async () => {
+          return ai.models.generateContent({
+            model: TRIAGEM_MODEL,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              temperature: 0,
+              responseMimeType: 'application/json',
+              responseSchema: TRIAGEM_RESPONSE_SCHEMA,
+            },
+          });
+        });
+
+        const rawText = response.text ?? '';
+        const parsed = parseSafeTriagemJson(rawText);
+        const duracao_ms = Math.round(performance.now() - itemStart);
+
+        return {
+          id: edital.id,
+          numero_pncp: edital.numero_pncp || edital.id,
+          orgao: edital.orgao || 'Órgão identificado no texto',
+          modalidade: edital.modalidade || 'Edital',
+          data_publicacao: edital.data_publicacao || '',
+          origem: edital.origem || 'LOTE_COLADO',
+          trecho_enviado: trechoEnviado,
+          caracteres_enviados: trechoEnviado.length,
+          caracteres_originais: textoOriginal.length,
+          duracao_ms,
+          ok: true,
+          resultado: parsed,
+        };
+      } catch (err: unknown) {
+        const duracao_ms = Math.round(performance.now() - itemStart);
+        const message = err instanceof Error ? err.message : 'Erro desconhecido ao processar edital.';
+        return {
+          id: edital.id,
+          numero_pncp: edital.numero_pncp || edital.id,
+          orgao: edital.orgao || 'Órgão não identificado',
+          modalidade: edital.modalidade || 'Edital',
+          data_publicacao: edital.data_publicacao || '',
+          origem: edital.origem || 'LOTE_COLADO',
+          trecho_enviado: trechoEnviado,
+          caracteres_enviados: trechoEnviado.length,
+          caracteres_originais: textoOriginal.length,
+          duracao_ms,
+          ok: false,
+          erro: message,
+        };
+      }
+    });
+
+    const tempo_total_ms = Math.round(performance.now() - batchStart);
+    const total_aderentes = resultados.filter((r) => r.ok && r.resultado?.match_escopo === true).length;
+    const total_descartados = resultados.filter((r) => r.ok && r.resultado?.match_escopo === false).length;
+    const total_erros = resultados.filter((r) => !r.ok).length;
+
+    return res.json({
+      tempo_total_ms,
+      total_processados: resultados.length,
+      total_aderentes,
+      total_descartados,
+      total_erros,
+      resultados,
+    });
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`LicitRadar server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
