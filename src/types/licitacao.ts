@@ -17,7 +17,7 @@ export interface EditalEntrada {
   valor_estimado: number | null;
   modalidade: string;
   data_publicacao: string;
-  origem: 'PNCP_BASE' | 'PNCP_API' | 'LOTE_COLADO';
+  origem: 'PNCP_API' | 'LOTE_COLADO';
   texto_completo: string;
   link_origem?: string;
 }

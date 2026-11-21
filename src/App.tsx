@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { EDITAIS_INICIAIS, PRESETS_EMPRESA } from './data/initialData';
+import { PRESETS_EMPRESA } from './data/initialData';
 import {
   EditalEntrada,
   EditalTriado,
@@ -28,7 +28,7 @@ function normalizarTexto(str: string): string {
 
 export default function App() {
   const [perfil, setPerfil] = useState<PerfilEmpresa>({ ...PRESETS_EMPRESA[0].perfil });
-  const [editais, setEditais] = useState<EditalEntrada[]>(EDITAIS_INICIAIS);
+  const [editais, setEditais] = useState<EditalEntrada[]>([]);
   const [filtros, setFiltros] = useState<FiltrosCamada1>(FILTROS_INICIAIS);
 
   const [triagem, setTriagem] = useState<TriagemBatchResponse | null>(null);
@@ -88,9 +88,11 @@ export default function App() {
     });
   };
 
-  const handleRestaurarBase = () => {
-    setEditais(EDITAIS_INICIAIS);
+  const handleLimparPool = () => {
+    setEditais([]);
     setFiltros(FILTROS_INICIAIS);
+    setTriagem(null);
+    setErroTriagem(null);
   };
 
   const handleRemoverEdital = (id: string) => {
@@ -251,7 +253,7 @@ export default function App() {
           onChangeFiltros={setFiltros}
           onLimparFiltros={() => setFiltros(FILTROS_INICIAIS)}
           onAbrirImportar={() => setModalImportarAberto(true)}
-          onRestaurarBase={handleRestaurarBase}
+          onLimparPool={handleLimparPool}
           onRemoverEdital={handleRemoverEdital}
           onInspecionarEdital={(edital) => {
             setTriadoInspecionado(null);

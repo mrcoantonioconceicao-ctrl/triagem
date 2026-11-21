@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, Plus } from 'lucide-react';
+import { X, Plus, ExternalLink } from 'lucide-react';
 import { EditalEntrada, EditalTriado } from '../types/licitacao';
 import { formatarMoedaBRL } from '../utils/export';
+import { extrairNumeroControlePncp, montarUrlPncp } from '../utils/pncp';
 
 interface ImportarLoteModalProps {
   aberto: boolean;
@@ -102,9 +103,10 @@ export const ImportarLoteModal: React.FC<ImportarLoteModalProps> = ({
 
     const novos: EditalEntrada[] = blocos.map((bloco, idx) => {
       const primeiraLinha = bloco.split('\n').find((l) => l.trim().length > 0)?.trim() || 'Edital colado manualmente';
+      const pncpDetectado = extrairNumeroControlePncp(bloco);
       return {
         id: `colado-${Date.now()}-${idx}`,
-        numero_pncp: `MANUAL-${String(Date.now()).slice(-5)}-${idx + 1}`,
+        numero_pncp: pncpDetectado || `MANUAL-${String(Date.now()).slice(-5)}-${idx + 1}`,
         orgao: primeiraLinha.slice(0, 90),
         uf: extrairUfRapida(bloco),
         esfera: extrairEsferaRapida(bloco),
@@ -201,6 +203,7 @@ export const DetalheDrawer: React.FC<DetalheDrawerProps> = ({ edital, triado, on
 
   const titulo = triado?.orgao || edital?.orgao || 'Detalhes do Edital';
   const numero = triado?.numero_pncp || edital?.numero_pncp || '';
+  const urlPncp = montarUrlPncp(numero);
   const texto = triado?.trecho_enviado || edital?.texto_completo || '';
   const caracteresOriginais = triado?.caracteres_originais ?? edital?.texto_completo.length ?? 0;
 
@@ -219,14 +222,27 @@ export const DetalheDrawer: React.FC<DetalheDrawerProps> = ({ edital, triado, on
               {titulo}
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={onFechar}
-            aria-label="Fechar painel de detalhes"
-            className="p-2 text-slate-400 hover:text-slate-100 rounded-md hover:bg-slate-800/60 cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {urlPncp && (
+              <a
+                href={urlPncp}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-400 hover:text-blue-300 bg-blue-500/10 hover:bg-blue-500/15 border border-blue-500/25 rounded-md transition-colors whitespace-nowrap"
+              >
+                Abrir no PNCP
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onFechar}
+              aria-label="Fechar painel de detalhes"
+              className="p-2 text-slate-400 hover:text-slate-100 rounded-md hover:bg-slate-800/60 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">

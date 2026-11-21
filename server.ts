@@ -28,7 +28,7 @@ interface EditalTriagemPayload {
   orgao?: string;
   modalidade?: string;
   data_publicacao?: string;
-  origem?: 'PNCP_BASE' | 'PNCP_API' | 'LOTE_COLADO';
+  origem?: 'PNCP_API' | 'LOTE_COLADO';
   texto: string;
 }
 
@@ -54,7 +54,7 @@ const TRIAGEM_RESPONSE_SCHEMA: Schema = {
     },
     match_escopo: {
       type: Type.BOOLEAN,
-      description: 'true se o objeto for aderente aos CNAEs e atividades da empresa, false caso contrário.',
+      description: 'true APENAS se o objeto principal do edital corresponder diretamente às atividades e CNAEs informados pela empresa; false para outras subáreas ou falta de aderência direta.',
     },
   },
   required: ['uf', 'esfera', 'valor_estimado', 'objeto_resumido', 'match_escopo'],
@@ -224,7 +224,7 @@ async function startServer() {
 
       const url = `https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?${params.toString()}`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 9000);
+      const timeout = setTimeout(() => controller.abort(), 15000);
 
       const pncpRes = await fetch(url, {
         method: 'GET',
@@ -256,7 +256,14 @@ async function startServer() {
         const ufSigla = String(unidadeOrgao.ufSigla || 'NAO_INFORMADO').toUpperCase();
         const municipio = String(unidadeOrgao.municipioNome || '');
         const esfera = mapEsferaPncp(orgaoEntidade.esferaId ?? item.esferaId, razaoSocial);
-        const numeroControle = String(item.numeroControlePNCP || `PNCP-${Date.now()}-${idx}`);
+        const cnpjOrgao = String(orgaoEntidade.cnpj || '').replace(/\D/g, '');
+        const seqCompra = item.sequencialCompra !== undefined ? String(item.sequencialCompra).padStart(6, '0') : '';
+        const anoCompra = item.anoCompra !== undefined ? String(item.anoCompra) : '';
+        const controleFallback =
+          cnpjOrgao.length === 14 && seqCompra && anoCompra
+            ? `${cnpjOrgao}-1-${seqCompra}/${anoCompra}`
+            : `PNCP-${Date.now()}-${idx}`;
+        const numeroControle = String(item.numeroControlePNCP || controleFallback);
         const modalidadeNome = String(item.modalidadeNome || 'Pregão Eletrônico');
         const objetoCompra = String(item.objetoCompra || 'Objeto não informado pela API PNCP.');
         const infoComplementar = item.informacaoComplementar ? String(item.informacaoComplementar) : '';
@@ -302,7 +309,7 @@ async function startServer() {
       const isAbort = err instanceof Error && err.name === 'AbortError';
       return res.status(isAbort ? 504 : 502).json({
         error: isAbort
-          ? 'Tempo limite excedido ao consultar a API pública do PNCP (9s).'
+          ? 'Tempo limite excedido ao consultar a API pública do PNCP (15s).'
           : 'Falha de comunicação com a API pública do PNCP.',
         details: err instanceof Error ? err.message : String(err),
       });
@@ -354,15 +361,14 @@ async function startServer() {
     });
 
     const systemInstruction = [
-      'Você é um motor de triagem rápida de editais de licitação pública brasileira (B2B).',
-      'Analise exclusivamente os primeiros 2.500 caracteres do edital fornecido e compare com o Perfil da Empresa (CNAEs e atividades de interesse).',
-      'Retorne exclusivamente JSON válido conforme o schema solicitado, sem texto adicional ou explicações jurídicas.',
+      'Classifique o edital em relação ao escopo e CNAEs da empresa usando apenas fatos explícitos nos primeiros 2.500 caracteres. Marque match_escopo = true APENAS se o objeto principal do edital corresponder diretamente às atividades e CNAEs informados pela empresa. Se o edital for de outra subárea (por exemplo: edificação/reforma predial quando o escopo for apenas obras viárias/pavimentação, ou hardware/infraestrutura física quando o escopo for apenas software/SaaS), marque match_escopo = false. Se faltar informação, use \'NAO_INFORMADO\' ou 0. Não faça análise jurídica.',
+      'Retorne exclusivamente JSON válido conforme o schema solicitado, sem texto adicional ou cercas markdown.',
       'Regras para os campos:',
       '- uf: sigla da UF com 2 letras maiúsculas (ex: SP, MG, DF) ou "NAO_INFORMADO".',
       '- esfera: exatamente "FEDERAL", "ESTADUAL", "MUNICIPAL" ou "NAO_INFORMADO".',
       '- valor_estimado: número decimal em reais (sem formatação de moeda); use 0 se o valor não constar no trecho.',
-      '- objeto_resumido: síntese objetiva do que está sendo contratado em até 180 caracteres.',
-      '- match_escopo: true somente se o objeto central da licitação tiver aderência direta com os CNAEs ou atividades informadas; false caso contrário.',
+      '- objeto_resumido: síntese objetiva do objeto principal contratado em até 180 caracteres.',
+      '- match_escopo: boolean estrito conforme a regra acima.',
     ].join('\n');
 
     const resultados = await mapWithConcurrency(editais, 4, async (edital) => {

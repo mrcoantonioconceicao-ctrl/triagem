@@ -2,5 +2,7 @@
   "name": "LicitRadar",
   "description": "Busca nacional e triagem rápida em lote de licitações públicas para empresas licitantes.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

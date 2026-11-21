@@ -1,4 +1,5 @@
 import { EditalTriado } from '../types/licitacao';
+import { montarUrlPncp } from './pncp';
 
 export function formatarMoedaBRL(valor: number | null | undefined): string {
   if (valor === null || valor === undefined || Number.isNaN(valor)) {
@@ -25,6 +26,7 @@ export function exportarAderentesJSON(itens: EditalTriado[]) {
     valor_estimado: item.resultado?.valor_estimado ?? 0,
     objeto_resumido: item.resultado?.objeto_resumido ?? '',
     match_escopo: item.resultado?.match_escopo ?? false,
+    link_pncp: montarUrlPncp(item.numero_pncp) ?? null,
     duracao_ms: item.duracao_ms,
   }));
 
@@ -51,6 +53,7 @@ export function exportarAderentesCSV(itens: EditalTriado[]) {
     'valor_estimado',
     'objeto_resumido',
     'match_escopo',
+    'link_pncp',
     'tempo_triagem_ms',
   ];
 
@@ -62,6 +65,7 @@ export function exportarAderentesCSV(itens: EditalTriado[]) {
     escaparCSV(item.resultado?.valor_estimado ?? 0),
     escaparCSV(item.resultado?.objeto_resumido ?? ''),
     escaparCSV(item.resultado?.match_escopo ? 'ADERENTE' : 'DESCARTADO'),
+    escaparCSV(montarUrlPncp(item.numero_pncp) ?? ''),
     escaparCSV(item.duracao_ms),
   ]);
 

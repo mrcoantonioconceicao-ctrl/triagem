@@ -7,6 +7,7 @@ import {
   FileJson,
   Eye,
   Clock,
+  ExternalLink,
 } from 'lucide-react';
 import { EditalTriado, TriagemBatchResponse } from '../types/licitacao';
 import {
@@ -14,6 +15,7 @@ import {
   exportarAderentesJSON,
   formatarMoedaBRL,
 } from '../utils/export';
+import { montarUrlPncp } from '../utils/pncp';
 
 interface PainelTriagemSectionProps {
   triagem: TriagemBatchResponse | null;
@@ -225,13 +227,14 @@ export const PainelTriagemSection: React.FC<PainelTriagemSectionProps> = ({
                     <th className="py-2.5 px-4">Objeto Resumido</th>
                     <th className="py-2.5 px-3 w-36">Aderência</th>
                     <th className="py-2.5 px-3 text-right w-24">Tempo</th>
-                    <th className="py-2.5 px-4 text-right w-24">Detalhes</th>
+                    <th className="py-2.5 px-4 text-right w-48">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-sm">
                   {listaExibida.map((item) => {
                     const res = item.resultado;
                     const match = res?.match_escopo === true;
+                    const urlPncp = montarUrlPncp(item.numero_pncp);
 
                     return (
                       <tr key={item.id} className="hover:bg-[#11192A]/70 transition-colors">
@@ -283,14 +286,28 @@ export const PainelTriagemSection: React.FC<PainelTriagemSectionProps> = ({
                           {item.duracao_ms} ms
                         </td>
                         <td className="py-3.5 px-4 text-right align-top">
-                          <button
-                            type="button"
-                            onClick={() => onInspecionarTriado(item)}
-                            className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            JSON
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {urlPncp && (
+                              <a
+                                href={urlPncp}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Conferir edital oficial no Portal PNCP"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-400 hover:text-blue-300 bg-blue-500/10 hover:bg-blue-500/15 border border-blue-500/25 rounded transition-colors whitespace-nowrap shrink-0"
+                              >
+                                Abrir no PNCP
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onInspecionarTriado(item)}
+                              className="inline-flex items-center gap-1 text-xs text-slate-300 hover:text-slate-100 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              JSON
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

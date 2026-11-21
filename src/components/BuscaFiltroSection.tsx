@@ -3,16 +3,17 @@ import {
   Search,
   Globe,
   ClipboardPaste,
-  RotateCcw,
   Eye,
   Trash2,
   Play,
   Loader2,
   AlertCircle,
+  ExternalLink,
 } from 'lucide-react';
 import { UFS_BRASIL } from '../data/initialData';
 import { EditalEntrada, FiltroEsfera } from '../types/licitacao';
 import { formatarMoedaBRL } from '../utils/export';
+import { montarUrlPncp } from '../utils/pncp';
 
 export interface FiltrosCamada1 {
   uf: string;
@@ -29,7 +30,7 @@ interface BuscaFiltroSectionProps {
   onChangeFiltros: (novos: FiltrosCamada1) => void;
   onLimparFiltros: () => void;
   onAbrirImportar: () => void;
-  onRestaurarBase: () => void;
+  onLimparPool: () => void;
   onRemoverEdital: (id: string) => void;
   onInspecionarEdital: (edital: EditalEntrada) => void;
   onAdicionarPncp: (novos: EditalEntrada[]) => void;
@@ -53,7 +54,7 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
   onChangeFiltros,
   onLimparFiltros,
   onAbrirImportar,
-  onRestaurarBase,
+  onLimparPool,
   onRemoverEdital,
   onInspecionarEdital,
   onAdicionarPncp,
@@ -63,6 +64,7 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
   const [dataInicial, setDataInicial] = useState(diasAtrasISO(14));
   const [dataFinal, setDataFinal] = useState(hojeISO());
   const [modalidadePncp, setModalidadePncp] = useState('6');
+  const [quantidadePncp, setQuantidadePncp] = useState<number>(10);
   const [buscandoPncp, setBuscandoPncp] = useState(false);
   const [statusPncp, setStatusPncp] = useState<{ tipo: 'ok' | 'erro'; mensagem: string } | null>(null);
 
@@ -79,12 +81,13 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
           uf: filtros.uf,
           codigoModalidadeContratacao: Number(modalidadePncp),
           pagina: 1,
-          tamanhoPagina: 10,
+          tamanhoPagina: quantidadePncp,
         }),
       });
 
       const data = (await resp.json()) as {
         itens?: EditalEntrada[];
+        totalRegistros?: number;
         tempo_ms?: number;
         error?: string;
       };
@@ -107,9 +110,13 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
       }
 
       onAdicionarPncp(recebidos);
+      const totalPortal =
+        typeof data.totalRegistros === 'number'
+          ? ` (total no portal para o filtro: ${data.totalRegistros.toLocaleString('pt-BR')})`
+          : '';
       setStatusPncp({
         tipo: 'ok',
-        mensagem: `${recebidos.length} contratações importadas da API PNCP em ${data.tempo_ms ?? 0} ms.`,
+        mensagem: `${recebidos.length} contratações importadas da API PNCP em ${data.tempo_ms ?? 0} ms${totalPortal}.`,
       });
     } catch (err: unknown) {
       setStatusPncp({
@@ -164,11 +171,12 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
 
           <button
             type="button"
-            onClick={onRestaurarBase}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#131C2E] hover:bg-[#19243B] text-slate-300 border border-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={onLimparPool}
+            disabled={editais.length === 0}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-[#131C2E] hover:bg-[#19243B] disabled:opacity-40 disabled:pointer-events-none text-slate-300 border border-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
-            Restaurar Base Inicial
+            <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+            Limpar Pool
           </button>
         </div>
       </div>
@@ -176,7 +184,7 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
       {/* Barra Estruturada API PNCP */}
       <div className="bg-[#090D16] border border-slate-800/80 rounded-md p-4 space-y-3">
         <div className="flex flex-col xl:flex-row xl:items-end gap-3">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 flex-1">
             <div>
               <label htmlFor="pncp-data-ini" className="block text-xs text-slate-400 mb-1.5">
                 Publicação Inicial
@@ -203,7 +211,7 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
               />
             </div>
 
-            <div className="col-span-2">
+            <div className="col-span-2 sm:col-span-2">
               <label htmlFor="pncp-modalidade" className="block text-xs text-slate-400 mb-1.5">
                 Modalidade (Padrão PNCP v1)
               </label>
@@ -217,6 +225,22 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
                 <option value="4">04 — Concorrência Eletrônica</option>
                 <option value="8">08 — Dispensa de Licitação</option>
                 <option value="9">09 — Inexigibilidade</option>
+              </select>
+            </div>
+
+            <div className="col-span-2 sm:col-span-2">
+              <label htmlFor="pncp-quantidade" className="block text-xs text-slate-400 mb-1.5">
+                Quantidade por Busca
+              </label>
+              <select
+                id="pncp-quantidade"
+                value={quantidadePncp}
+                onChange={(e) => setQuantidadePncp(Number(e.target.value))}
+                className="w-full px-3 py-2 text-xs font-mono bg-[#0E1523] border border-slate-800 rounded-md text-slate-200 focus:outline-none focus:border-blue-500"
+              >
+                <option value={10}>10 contratações</option>
+                <option value={25}>25 contratações</option>
+                <option value={50}>50 contratações</option>
               </select>
             </div>
           </div>
@@ -370,13 +394,45 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
           )}
         </div>
 
-        {editaisFiltrados.length === 0 ? (
+        {editais.length === 0 ? (
+          <div className="p-10 text-center space-y-3">
+            <p className="text-sm font-medium text-slate-200">
+              Pool de editais vazio (0 licitações carregadas)
+            </p>
+            <p className="text-xs text-slate-400 max-w-xl mx-auto leading-relaxed">
+              Consulte contratações reais na API oficial do PNCP usando os parâmetros acima ou cole textos/lotes de editais manualmente.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleConsultarPncp}
+                disabled={buscandoPncp}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-100 bg-[#162136] hover:bg-[#1E2C47] border border-slate-700 rounded-md transition-colors cursor-pointer"
+              >
+                {buscandoPncp ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                ) : (
+                  <Globe className="w-3.5 h-3.5 text-blue-400" />
+                )}
+                Consultar API PNCP ({quantidadePncp})
+              </button>
+              <button
+                type="button"
+                onClick={onAbrirImportar}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-200 bg-[#131C2E] hover:bg-[#19243B] border border-slate-700/80 rounded-md transition-colors cursor-pointer"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 text-slate-400" />
+                Colar Editais / Lote
+              </button>
+            </div>
+          </div>
+        ) : editaisFiltrados.length === 0 ? (
           <div className="p-8 text-center space-y-3">
             <p className="text-sm text-slate-300">
               Nenhum edital encontrado com os filtros atuais da Camada 1.
             </p>
             <p className="text-xs text-slate-500">
-              Ajuste os filtros acima, limpe a busca ou cole novos editais manualmente.
+              Ajuste os filtros acima, limpe a busca ou consulte novas contratações no PNCP.
             </p>
             {temFiltroAtivo && (
               <button
@@ -398,13 +454,14 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
                   <th className="py-2.5 px-3 w-28">Esfera</th>
                   <th className="py-2.5 px-3 text-right w-40">Valor Estimado</th>
                   <th className="py-2.5 px-3 text-right w-32">Recorte IA</th>
-                  <th className="py-2.5 px-4 text-right w-24">Ações</th>
+                  <th className="py-2.5 px-4 text-right w-52">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-sm">
                 {editaisFiltrados.map((edital) => {
                   const totalChars = edital.texto_completo.length;
                   const charsIA = Math.min(totalChars, 2500);
+                  const urlPncp = montarUrlPncp(edital.numero_pncp);
                   return (
                     <tr key={edital.id} className="hover:bg-[#11192A]/70 transition-colors">
                       <td className="py-3 px-4 align-middle">
@@ -430,7 +487,19 @@ export const BuscaFiltroSection: React.FC<BuscaFiltroSectionProps> = ({
                         {charsIA.toLocaleString('pt-BR')} / 2.500
                       </td>
                       <td className="py-3 px-4 text-right align-middle">
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {urlPncp && (
+                            <a
+                              href={urlPncp}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Conferir edital oficial no Portal PNCP"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-400 hover:text-blue-300 bg-blue-500/10 hover:bg-blue-500/15 border border-blue-500/25 rounded transition-colors whitespace-nowrap shrink-0"
+                            >
+                              Abrir no PNCP
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          )}
                           <button
                             type="button"
                             onClick={() => onInspecionarEdital(edital)}
