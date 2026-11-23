@@ -36,7 +36,9 @@ export const PainelTriagemSection: React.FC<PainelTriagemSectionProps> = ({
 }) => {
   const [abaAtiva, setAbaAtiva] = useState<AbaTriagem>('ADERENTES');
 
-  const aderentes = triagem?.resultados.filter((r) => r.ok && r.resultado?.match_escopo === true) ?? [];
+  const aderentes = (triagem?.resultados.filter((r) => r.ok && r.resultado?.match_escopo === true) ?? [])
+    .slice()
+    .sort((a, b) => Number(Boolean(b.isNovo)) - Number(Boolean(a.isNovo)));
   const descartados = triagem?.resultados.filter((r) => r.ok && r.resultado?.match_escopo === false) ?? [];
   const erros = triagem?.resultados.filter((r) => !r.ok) ?? [];
 
@@ -250,9 +252,16 @@ export const PainelTriagemSection: React.FC<PainelTriagemSectionProps> = ({
                         <td className="py-3.5 px-4 align-top">
                           {item.ok && res ? (
                             <>
-                              <p className="text-sm text-slate-100 leading-snug">
-                                {res.objeto_resumido}
-                              </p>
+                              <div className="flex items-start gap-2">
+                                {item.isNovo && (
+                                  <span className="mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wide bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 shrink-0">
+                                    NOVO
+                                  </span>
+                                )}
+                                <p className="text-sm text-slate-100 leading-snug">
+                                  {res.objeto_resumido}
+                                </p>
+                              </div>
                               <p className="text-xs text-slate-500 mt-1">
                                 {item.orgao} <span aria-hidden="true">·</span>{' '}
                                 <span className="font-mono">{item.numero_pncp}</span>

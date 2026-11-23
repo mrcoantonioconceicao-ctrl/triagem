@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
@@ -186,6 +187,7 @@ async function mapWithConcurrency<T, R>(
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '5mb' }));
 
   // Camada 1: Consulta estruturada à API oficial do PNCP
@@ -243,9 +245,23 @@ async function startServer() {
         });
       }
 
+      if (pncpRes.status === 204) {
+        const tempo_ms = Math.round(performance.now() - start);
+        return res.json({
+          itens: [],
+          totalRegistros: 0,
+          totalPaginas: 0,
+          paginasRestantes: 0,
+          pagina,
+          tempo_ms,
+        });
+      }
+
       const data = (await pncpRes.json()) as {
         data?: Array<Record<string, unknown>>;
         totalRegistros?: number;
+        totalPaginas?: number;
+        paginasRestantes?: number;
       };
 
       const rawItems = Array.isArray(data.data) ? data.data : [];
@@ -302,6 +318,8 @@ async function startServer() {
       return res.json({
         itens,
         totalRegistros: data.totalRegistros ?? itens.length,
+        totalPaginas: data.totalPaginas ?? null,
+        paginasRestantes: data.paginasRestantes ?? null,
         pagina,
         tempo_ms,
       });
@@ -455,7 +473,10 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -469,7 +490,7 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LicitRadar server listening on http://0.0.0.0:${PORT}`);
   });
 }

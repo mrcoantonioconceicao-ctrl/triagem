@@ -44,6 +44,7 @@ export interface EditalTriado {
   ok: boolean;
   erro?: string;
   resultado?: TriagemResultadoIA;
+  isNovo?: boolean;
 }
 
 export interface TriagemBatchResponse {
@@ -53,4 +54,18 @@ export interface TriagemBatchResponse {
   total_descartados: number;
   total_erros: number;
   resultados: EditalTriado[];
+}
+
+export interface ProgressoVarreduraPNCP {
+  ativo: boolean;
+  paginaAtual: number;
+  totalPaginasAlvo: number;
+  coletados: number;
+  mensagem: string;
+}
+
+export interface AlertaNovoMatch {
+  quantidade: number;
+  horario: string;
+  itens: EditalTriado[];
 }
