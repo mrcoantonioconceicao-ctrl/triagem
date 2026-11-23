@@ -1,6 +1,6 @@
-# LicitRadar — Busca e Triagem Nacional de Licitações Públicas
+# LicitRadar — Radar Ativo Contínuo de Licitações Públicas
 
-Aplicação web B2B para **busca nacional e triagem rápida em lote de licitações públicas**, projetada para empresas licitantes qualificarem oportunidades comerciais e técnicas em duas camadas: filtro determinístico no padrão **PNCP** (Camada 1) seguido de classificação estruturada por IA (Camada 2) sobre os primeiros **2.500 caracteres** de cada edital.
+Aplicação web B2B para **monitoramento contínuo, busca paginada nacional e triagem rápida em lote de licitações públicas**, projetada para empresas licitantes qualificarem oportunidades comerciais e técnicas em duas camadas: varredura determinística com dados reais da API oficial do **PNCP** (Camada 1) e classificação estruturada por IA (Camada 2) sobre os primeiros **2.500 caracteres** apenas dos editais inéditos.
 
 > **Escopo do produto:** ferramenta objetiva de prospecção e qualificação de aderência ao CNAE/escopo da empresa. Não inclui módulos de auditoria jurídica, impugnação ou geração de pareceres.
 
@@ -10,19 +10,28 @@ Aplicação web B2B para **busca nacional e triagem rápida em lote de licitaç�
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
+│ 0. MODO RADAR ATIVO (AUTO-SCAN) & MEMÓRIA DE DEDUPLICAÇÃO               │
+│    • Monitoramento automático a cada 5, 15 ou 30 min (countdown MM:SS)  │
+│    • Histórico persistente em localStorage (numeroControlePNCP)         │
+│    • Alerta visual "Novo Match Encontrado!" + alerta sonoro mutável     │
+└───────────────────────────────────┬─────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────┐
 │ 1. PERFIL DA EMPRESA (CNAE & Atividades Alvo)                           │
 │    Presets rápidos + campos editáveis para definir o escopo exato       │
 └───────────────────────────────────┬─────────────────────────────────────┘
                                     │
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ 2. CAMADA 1 — BUSCA NACIONAL & FILTRO FRIO (Determinística / Sem IA)    │
-│    • Consulta oficial à API pública do PNCP (10, 25 ou 50 resultados)   │
-│    • Importação manual por lote (texto livre com "---" ou array JSON)   │
+│ 2. CAMADA 1 — VARREDURA PAGINADA PNCP & FILTRO FRIO (Sem IA)            │
+│    • Paginação automática (1 a 3 páginas / até 150 registros por busca) │
+│    • Barra de progresso em tempo real da coleta                         │
 │    • Pool inicia vazio (0 editais fictícios / zero dados mock)          │
-│    • Filtros locais: UF, Esfera, Faixa de Valor Estimado, Palavras      │
+│    • Filtros locais: UF, Esfera, Valor, Palavras Positivas e Negativas  │
+│    • Marcação "Já Triado" vs "Inédito" para poupar tokens de IA         │
 └───────────────────────────────────┬─────────────────────────────────────┘
-                                    │ Editais Filtrados (máx. 2.500 chars)
+                                    │ Apenas Inéditos Filtrados (≤ 2.500 chars)
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ 3. CAMADA 2 — TRIAGEM RÁPIDA EM LOTE POR IA (Gemini Server-Side)        │
@@ -34,8 +43,8 @@ Aplicação web B2B para **busca nacional e triagem rápida em lote de licitaç�
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ 4. PAINEL DE TRIAGEM & EXPORTAÇÃO                                       │
-│    • Abas: Aderentes (Match), Descartados e Erros                       │
-│    • Link direto "Abrir no PNCP" (1 clique para conferência oficial)    │
+│    • Novos matches no topo da aba "Aderentes (Match)" com tag "NOVO"    │
+│    • Link direto "Abrir no PNCP" (1 clique para pncp.gov.br)            │
 │    • Drawer de inspeção do JSON + exportação JSON / CSV (UTF-8 BOM)     │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
@@ -44,26 +53,38 @@ Aplicação web B2B para **busca nacional e triagem rápida em lote de licitaç�
 
 ## Principais Funcionalidades
 
-### 1. Perfil da Empresa (CNAE / Escopo)
+### 1. Modo Radar Ativo (Auto-Scan)
+- **Monitoramento Contínuo:** botão toggle **Radar Ativo (Auto-Scan)** com seletor de intervalo (**5 min**, **15 min** ou **30 min**), botão **Varrer Agora** e indicador pulsante em tempo real (`RADAR ATIVO • Próxima varredura em MM:SS`).
+- **Ciclo Automatizado Ponta a Ponta:** a cada ciclo, o sistema consulta novas páginas no PNCP, aplica os filtros frios (incluindo palavras-chave negativas), descarta itens já presentes na memória de deduplicação e envia apenas os editais inéditos para a Camada 2.
+- **Notificação de Novos Matches:** quando um ciclo identifica qualquer edital com `match_escopo = true`:
+  - Exibe o banner de destaque **Novo Match Encontrado!** com resumo, UF, esfera, valor estimado e link direto para o PNCP.
+  - Reproduz um alerta sonoro discreto via Web Audio API (com botão **Alerta Sonoro / Alerta Mudo**).
+  - Move os editais recém-descobertos para o topo da aba **Aderentes (Match)** identificados com a tag **NOVO**.
+
+### 2. Memória de Deduplicação (`localStorage`)
+- Armazena localmente em `localStorage` (`licitradar:triados_pncp_v1`) os códigos `numeroControlePNCP` já processados com sucesso pela IA.
+- Editais repetidos retornados em varreduras posteriores são marcados automaticamente como **Já Triado** na tabela da Camada 1 e ignorados no envio para a IA, preservando tokens e latência.
+- Botão **Limpar Histórico de Triados** com contador em tempo real para redefinir a memória local quando necessário.
+
+### 3. Perfil da Empresa (CNAE / Escopo)
 - Edição livre de **CNAEs de Interesse** e **Descrição das Atividades e Objeto Alvo**.
 - **3 presets prontos** para troca rápida:
   - **TI & Software GovTech** (`6201-5/01`, `6202-3/00`, `6203-1/00`, `6311-9/00`, `6209-1/00`)
   - **Engenharia & Obras Viárias** (`4211-1/01`, `4211-1/02`, `4213-8/00`, `7112-0/00`)
   - **Saúde & Equipamentos Hospitalares** (`4664-8/00`, `3250-7/01`, `4645-1/01`, `3312-1/03`)
 
-### 2. Busca Nacional Oficial (PNCP) e Filtro Frio (Camada 1)
-- **Zero Mock:** a aplicação inicia com o pool vazio (`0` editais), alimentado apenas por contratações reais consultadas na API do Portal Nacional de Contratações Públicas (PNCP) ou coladas manualmente pelo usuário.
-- **Consulta ao PNCP (`POST /api/pncp/buscar`):**
-  - Filtro por período (`dataInicial` / `dataFinal`), **UF**, **Modalidade** (`06` Pregão Eletrônico, `04` Concorrência Eletrônica, `08` Dispensa de Licitação, `09` Inexigibilidade) e **Quantidade por Busca** (`10`, `25` ou `50` contratações).
-  - Deduplicação automática no pool por `numero_pncp`.
+### 4. Varredura Paginada Real no PNCP e Filtro Frio (Camada 1)
+- **Zero Mock:** a aplicação inicia com o pool vazio (`0` editais), alimentado exclusivamente por contratações reais consultadas na API do Portal Nacional de Contratações Públicas (PNCP) ou coladas manualmente pelo usuário.
+- **Varredura Paginada (`POST /api/pncp/buscar`):**
+  - Filtro por período (`dataInicial` / `dataFinal`), **UF**, **Modalidade** (`06` Pregão Eletrônico, `04` Concorrência Eletrônica, `08` Dispensa de Licitação, `09` Inexigibilidade), **Por Página** (`10`, `25` ou `50`) e **Paginação** (`1`, `2` ou `3` páginas seguidas — até **150 contratações** por varredura).
+  - **Barra de progresso** da coleta indicando página atual, quantidade acumulada e percentual de conclusão, com parada antecipada automática ao atingir o fim da paginação (`paginasRestantes === 0` ou resposta `204`).
 - **Importação Manual em Lote:**
-  - Modal para colar um ou vários textos separados por `---` em linha isolada, ou um array JSON no padrão PNCP.
-  - Extração automática de UF, esfera, valor estimado (`R$`) e número de controle PNCP quando presente no texto.
-- **Filtros Frios Instantâneos:**
-  - **UF** (`TODAS` ou qualquer estado brasileiro), **Esfera** (`Todas`, `Federal`, `Estadual`, `Municipal`), **Valor Mínimo/Máximo (R$)** e **Palavras-chave** (busca normalizada sem diferenciação de acentos).
+  - Modal para colar um ou vários textos separados por `---` em linha isolada, ou um array JSON no padrão PNCP, com detecção automática de UF, esfera, valor estimado (`R$`) e número de controle PNCP.
+- **Filtros Frios Instantâneos (Positivos e Negativos):**
+  - **UF** (`TODAS` ou qualquer estado brasileiro), **Esfera** (`Todas`, `Federal`, `Estadual`, `Municipal`), **Valor Mínimo/Máximo (R$)**, **Palavras-chave (Incluir)** e **Palavras-chave Negativas (Descartar antes da IA)** (ex.: `hospital, medicamento, merenda, software`).
 
-### 3. Triagem Rápida em Lote por IA (Camada 2)
-- Envia estritamente os **primeiros 2.500 caracteres** de cada edital filtrado para o endpoint `POST /api/triagem`.
+### 5. Triagem Rápida em Lote por IA (Camada 2)
+- Envia estritamente os **primeiros 2.500 caracteres** de cada edital **inédito** filtrado para o endpoint `POST /api/triagem`.
 - Executa no servidor com `@google/genai`, utilizando `gemini-3.1-flash-lite`, `temperature: 0` e `responseSchema` estrito com 5 campos obrigatórios:
   - `uf` (`string`): sigla da UF (2 letras maiúsculas) ou `"NAO_INFORMADO"`.
   - `esfera` (`"FEDERAL" | "ESTADUAL" | "MUNICIPAL" | "NAO_INFORMADO"`).
@@ -76,8 +97,8 @@ Aplicação web B2B para **busca nacional e triagem rápida em lote de licitaç�
   - Parser seguro que remove cercas Markdown (` ```json `) e valida tipos antes de retornar ao cliente.
   - Exibição do tempo individual por edital e tempo total do lote em milissegundos (`ms`).
 
-### 4. Conferência Direta no PNCP e Exportação
-- **Botão "Abrir no PNCP":** disponível em todas as linhas da tabela de busca (Camada 1), nos resultados da triagem (Camada 2) e no drawer de inspeção. Converte automaticamente o número de controle no padrão `CNPJ-1-SEQUENCIAL/ANO` para o endereço oficial:
+### 6. Conferência Direta no PNCP e Exportação
+- **Botão "Abrir no PNCP":** disponível em todas as linhas da tabela de busca (Camada 1), nos resultados da triagem (Camada 2), no banner de novo match e no drawer de inspeção. Converte automaticamente o número de controle no padrão `CNPJ-1-SEQUENCIAL/ANO` para o endereço oficial:
   ```text
   https://pncp.gov.br/app/editais/{cnpj}/{ano}/{sequencialSemZerosÀEsquerda}
   ```
@@ -91,19 +112,19 @@ Aplicação web B2B para **busca nacional e triagem rápida em lote de licitaç�
 
 | Camada | Tecnologia | Uso no Projeto |
 | :--- | :--- | :--- |
-| **Frontend** | React 19 + TypeScript | Interface SPA modular e tipagem estrita |
-| **Estilização** | Tailwind CSS v4 (`@tailwindcss/vite`) | Tema escuro produtivo com densidade tabular |
-| **Ícones** | `lucide-react` | Iconografia operacional |
-| **Backend** | Node.js + Express 4 (`tsx`) | Proxy da API PNCP, endpoint de triagem e servidor Vite/estático |
+| **Frontend** | React 19 + TypeScript | Interface SPA modular, estado reativo e tipagem estrita |
+| **Estilização** | Tailwind CSS v4 (`@tailwindcss/vite`) | Tema escuro produtivo com densidade tabular e numerais tabulares |
+| **Ícones & Áudio** | `lucide-react` + Web Audio API | Iconografia operacional e alerta sonoro discreto mutável |
+| **Backend** | Node.js + Express 4 (`tsx`, `http.Server`) | Proxy da API PNCP, endpoint de triagem e servidor Vite/WebSocket integrado |
 | **IA Generativa** | `@google/genai` (`gemini-3.1-flash-lite`) | Extração e classificação JSON estruturada server-side |
-| **Build** | Vite 8 | Empacotamento de produção |
+| **Build** | Vite 8 | Empacotamento de produção e middleware dev |
 
 ---
 
 ## Estrutura do Projeto
 
 ```text
-├── server.ts                         # Servidor Express, proxy PNCP (/api/pncp/buscar) e triagem Gemini (/api/triagem)
+├── server.ts                         # Servidor HTTP/Express, middleware Vite + WS, proxy PNCP (/api/pncp/buscar) e triagem (/api/triagem)
 ├── index.html                        # Entry HTML com fontes (Plus Jakarta Sans, DM Sans, JetBrains Mono) e metadados
 ├── package.json                      # Dependências e scripts de execução/build
 ├── tsconfig.json                     # Configuração TypeScript
@@ -112,18 +133,21 @@ Aplicação web B2B para **busca nacional e triagem rápida em lote de licitaç�
 └── src/
     ├── main.tsx                      # Ponto de entrada React
     ├── index.css                     # Diretiva @import "tailwindcss" e tokens tipográficos
-    ├── App.tsx                       # Estado principal, filtros da Camada 1 e orquestração do fluxo
+    ├── App.tsx                       # Orquestração de varredura paginada, filtro negativo, deduplicação e loop do Radar Ativo
     ├── types/
-    │   └── licitacao.ts              # Contratos TypeScript (EditalEntrada, TriagemResultadoIA, EditalTriado, etc.)
+    │   └── licitacao.ts              # Contratos TypeScript (EditalEntrada, EditalTriado, ProgressoVarreduraPNCP, AlertaNovoMatch)
     ├── data/
     │   └── initialData.ts            # Presets de perfil CNAE e lista oficial de UFs
     ├── utils/
     │   ├── pncp.ts                   # Parser de URL oficial do PNCP e extrator de número de controle
+    │   ├── deduplication.ts          # Persistência e limpeza da memória de triados no localStorage
+    │   ├── audioAlert.ts             # Alerta sonoro discreto via Web Audio API
     │   └── export.ts                 # Formatação BRL e exportadores JSON / CSV dos editais aderentes
     └── components/
+        ├── RadarMonitorBar.tsx       # Controle do Radar Ativo (5/15/30 min), countdown MM:SS, histórico e banner Novo Match
         ├── PerfilEmpresaSection.tsx  # Seção 1: Presets e edição de CNAEs/atividades
-        ├── BuscaFiltroSection.tsx    # Seção 2: Consulta API PNCP, filtros frios e tabela da Camada 1
-        ├── PainelTriagemSection.tsx  # Seção 3: Abas de resultado, exportação e tabela da Camada 2
+        ├── BuscaFiltroSection.tsx    # Seção 2: Paginação PNCP, barra de progresso, filtros positivos/negativos e Camada 1
+        ├── PainelTriagemSection.tsx  # Seção 3: Abas de resultado, tag NOVO no topo, exportação e tabela da Camada 2
         └── EditalModalDrawer.tsx     # Modal de colagem em lote e drawer lateral de inspeção JSON/texto
 ```
 
@@ -154,7 +178,7 @@ APP_URL="http://localhost:3000"
 ```bash
 npm run dev
 ```
-O servidor Express inicia na porta `3000` (`http://localhost:3000`) com os middlewares do Vite montados para servir o frontend e os endpoints `/api/*`.
+O servidor Express/HTTP inicia na porta `3000` (`http://localhost:3000`) com os middlewares do Vite montados para servir o frontend, o WebSocket dev e os endpoints `/api/*`.
 
 ### 4. Verificação de tipos e build de produção
 ```bash
@@ -173,17 +197,17 @@ NODE_ENV=production npm run start
 ## Referência dos Endpoints da API Interna
 
 ### `POST /api/pncp/buscar`
-Consulta o endpoint oficial `/api/consulta/v1/contratacoes/publicacao` do PNCP (timeout de 15s) e normaliza os itens para o formato da Camada 1.
+Consulta o endpoint oficial `/api/consulta/v1/contratacoes/publicacao` do PNCP (timeout de 15s, tratando respostas `204 No Content`) e normaliza os itens para a Camada 1.
 
 **Body (JSON):**
 ```json
 {
-  "dataInicial": "20261107",
-  "dataFinal": "20261121",
+  "dataInicial": "20261108",
+  "dataFinal": "20261122",
   "uf": "TODAS",
   "codigoModalidadeContratacao": 6,
   "pagina": 1,
-  "tamanhoPagina": 25
+  "tamanhoPagina": 50
 }
 ```
 
@@ -205,6 +229,8 @@ Consulta o endpoint oficial `/api/consulta/v1/contratacoes/publicacao` do PNCP (
     }
   ],
   "totalRegistros": 1240,
+  "totalPaginas": 25,
+  "paginasRestantes": 24,
   "pagina": 1,
   "tempo_ms": 642
 }
