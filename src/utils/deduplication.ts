@@ -15,12 +15,22 @@ export function carregarHistoricoTriados(): Set<string> {
   }
 }
 
+const MAX_HISTORICO_ITENS = 5000;
+
 export function salvarHistoricoTriados(codigos: Set<string>): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY_TRIADOS, JSON.stringify(Array.from(codigos)));
+    const array = Array.from(codigos);
+    const limitado = array.length > MAX_HISTORICO_ITENS ? array.slice(-MAX_HISTORICO_ITENS) : array;
+    window.localStorage.setItem(STORAGE_KEY_TRIADOS, JSON.stringify(limitado));
   } catch {
-    // Ignora falhas de quota do navegador
+    // Se a quota do navegador for atingida, retém os últimos 1000 itens para não quebrar a deduplicação
+    try {
+      const reduzido = Array.from(codigos).slice(-1000);
+      window.localStorage.setItem(STORAGE_KEY_TRIADOS, JSON.stringify(reduzido));
+    } catch {
+      // Ignora falhas se a quota estiver severamente esgotada
+    }
   }
 }
 

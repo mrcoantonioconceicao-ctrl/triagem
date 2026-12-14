@@ -37,7 +37,11 @@ export function exportarAderentesJSON(itens: EditalTriado[]) {
 }
 
 function escaparCSV(valor: string | number | boolean): string {
-  const str = String(valor ?? '');
+  let str = String(valor ?? '');
+  // Neutraliza CSV Formula Injection (CWE-1236) para Excel/LibreOffice
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[;"\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

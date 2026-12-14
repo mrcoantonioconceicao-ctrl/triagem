@@ -1,15 +1,34 @@
 /**
  * Reproduz um alerta sonoro discreto usando Web Audio API quando um novo match é encontrado.
+ * Utiliza instância Singleton de AudioContext para evitar vazamento de contextos de hardware no navegador.
  */
-export function tocarAlertaSonoroMatch(): void {
-  if (typeof window === 'undefined') return;
+let sharedAudioContext: AudioContext | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return;
+  if (!AudioCtx) return null;
 
   try {
-    const ctx = new AudioCtx();
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+      sharedAudioContext.resume().catch(() => undefined);
+    }
+    return sharedAudioContext;
+  } catch {
+    return null;
+  }
+}
+
+export function tocarAlertaSonoroMatch(): void {
+  const ctx = getSharedAudioContext();
+  if (!ctx) return;
+
+  try {
     const now = ctx.currentTime;
 
     const notes = [659.25, 880]; // Mi5 -> Lá5 (chime curto e discreto)
@@ -31,10 +50,6 @@ export function tocarAlertaSonoroMatch(): void {
       osc.start(startTime);
       osc.stop(startTime + 0.3);
     });
-
-    setTimeout(() => {
-      ctx.close().catch(() => undefined);
-    }, 800);
   } catch {
     // Ignora bloqueios de autoplay do navegador
   }
