@@ -557,15 +557,23 @@ export default function App() {
       if (cicloLockRef.current) return;
       setSegundosRestantes((prev) => {
         if (prev <= 1) {
-          void executarCicloRadar();
-          return intervaloMinutos * 60;
+          return 0;
         }
         return prev - 1;
       });
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [radarAtivo, intervaloMinutos, executarCicloRadar]);
+  }, [radarAtivo]);
+
+  // Dispara o ciclo do radar quando a contagem regressiva atinge zero
+  useEffect(() => {
+    if (!radarAtivo) return;
+    if (segundosRestantes === 0 && !cicloLockRef.current) {
+      setSegundosRestantes(intervaloMinutos * 60);
+      void executarCicloRadar();
+    }
+  }, [segundosRestantes, radarAtivo, intervaloMinutos, executarCicloRadar]);
 
   const handleToggleRadar = () => {
     if (radarAtivo) {
