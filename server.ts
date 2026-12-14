@@ -16,6 +16,7 @@ const API_ACCESS_TOKEN = (process.env.API_ACCESS_TOKEN || '').trim();
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_CHARS_PER_EDITAL = 2500;
 const TRIAGEM_MODEL = 'gemini-3.1-flash-lite';
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 25000;
 
 type EsferaValida = 'FEDERAL' | 'ESTADUAL' | 'MUNICIPAL' | 'NAO_INFORMADO';
 
@@ -490,7 +491,14 @@ async function startServer() {
 
       try {
         const response = await runWithRetry(async () => {
-          return ai.models.generateContent({
+          const abortController = new AbortController();
+        const timeoutSignal = AbortSignal.timeout(GEMINI_TIMEOUT_MS);
+        const onAbort = () => abortController.abort(new Error('Requisição cancelada ou tempo limite do Gemini excedido.'));
+        req.on('close', onAbort);
+        timeoutSignal.addEventListener('abort', onAbort, { once: true });
+
+        try {
+          return await ai.models.generateContent({
             model: TRIAGEM_MODEL,
             contents: prompt,
             config: {
@@ -498,8 +506,13 @@ async function startServer() {
               temperature: 0,
               responseMimeType: 'application/json',
               responseSchema: TRIAGEM_RESPONSE_SCHEMA,
+              abortSignal: AbortSignal.any([abortController.signal, timeoutSignal]),
             },
           });
+        } finally {
+          req.off('close', onAbort);
+          timeoutSignal.removeEventListener('abort', onAbort);
+        }
         });
 
         const rawText = response.text ?? '';
