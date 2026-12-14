@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
+import crypto from 'crypto';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -10,6 +11,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = (process.env.HOST || '127.0.0.1').trim();
+const API_ACCESS_TOKEN = (process.env.API_ACCESS_TOKEN || '').trim();
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_CHARS_PER_EDITAL = 2500;
 const TRIAGEM_MODEL = 'gemini-3.1-flash-lite';
 
@@ -230,6 +234,28 @@ async function startServer() {
   });
 
   app.use(express.json({ limit: '5mb' }));
+
+  // SEC-01: Bloqueia exposição em interface não-local sem API_ACCESS_TOKEN e valida token nas rotas /api
+  if (!LOCAL_HOSTS.has(HOST) && !API_ACCESS_TOKEN) {
+    throw new Error(`[SEC-01] Recusando iniciar em HOST=${HOST} sem API_ACCESS_TOKEN definido no ambiente.`);
+  }
+
+  app.use('/api', (req: Request, res: Response, next) => {
+    if (!API_ACCESS_TOKEN) {
+      return next();
+    }
+    const authHeader = req.header('authorization') || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const providedToken = bearerToken || (req.header('x-api-token') || '').trim();
+
+    const expectedBuf = Buffer.from(API_ACCESS_TOKEN, 'utf8');
+    const providedBuf = Buffer.from(providedToken, 'utf8');
+
+    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      return res.status(401).json({ error: 'Não autorizado. Token de acesso inválido ou ausente.' });
+    }
+    return next();
+  });
 
   // Camada 1: Consulta estruturada à API oficial do PNCP
   app.post('/api/pncp/buscar', async (req: Request, res: Response) => {
@@ -549,8 +575,8 @@ async function startServer() {
     }
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`LicitRadar server listening on http://0.0.0.0:${PORT}`);
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`LicitRadar server listening on http://${HOST}:${PORT}`);
   });
 }
 
