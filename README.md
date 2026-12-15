@@ -125,7 +125,7 @@
 ```bash
 npm install
 ```
-> **Nota de compatibilidade:** se o `npm install` acusar conflito `ERESOLVE` entre `vite@^8.3.0` e `esbuild@^0.25.0`, utilize `npm install --legacy-peer-deps`.
+Nota de compatibilidad: el proyecto utiliza vite@^8.4.2 y esbuild@^0.28.2 fijados mediante package-lock.json, permitiendo una instalación limpia con npm ci (o npm install) sin --legacy-peer-deps.
 
 #### 2. Configurar variáveis de ambiente
 Crie um arquivo `.env` na raiz a partir de `.env.example`:
@@ -278,7 +278,7 @@ Antes de expor a aplicação fora de `localhost`:
 ```bash
 npm install
 ```
-> **Compatibility note:** if `npm install` reports an `ERESOLVE` peer conflict between `vite@^8.3.0` and `esbuild@^0.25.0`, run `npm install --legacy-peer-deps`.
+Compatibility note: the project uses compatible vite@^8.4.2 and esbuild@^0.28.2 pinned via package-lock.json, allowing clean installs with npm ci (or npm install) without --legacy-peer-deps.
 
 #### 2. Configure environment variables
 Create a `.env` file in the project root from `.env.example`:
@@ -431,7 +431,7 @@ Before exposing this service beyond `localhost`:
 ```bash
 npm install
 ```
-> **Nota de compatibilidad:** si `npm install` reporta un conflicto `ERESOLVE` entre `vite@^8.3.0` y `esbuild@^0.25.0`, ejecute `npm install --legacy-peer-deps`.
+Nota de compatibilidad: el proyecto utiliza vite@^8.4.2 y esbuild@^0.28.2 fijados mediante package-lock.json, permitiendo una instalación limpia con npm ci (o npm install) sin --legacy-peer-deps.
 
 #### 2. Configurar variables de entorno
 Cree un archivo `.env` en la raíz a partir de `.env.example`:
