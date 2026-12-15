@@ -373,8 +373,8 @@ export default function App() {
         const perfilAtual = perfilRef.current;
         const payload = {
           perfilEmpresa: {
-            cnaes: perfilAtual.cnaes,
-            atividades: perfilAtual.atividades,
+            cnaes: perfilAtual.cnaes.slice(0, 500),
+            atividades: perfilAtual.atividades.slice(0, 2000),
           },
           editais: itensParaTriar.map((item) => ({
             id: item.id,

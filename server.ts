@@ -15,6 +15,8 @@ const HOST = (process.env.HOST || '127.0.0.1').trim();
 const API_ACCESS_TOKEN = (process.env.API_ACCESS_TOKEN || '').trim();
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_CHARS_PER_EDITAL = 2500;
+const MAX_CNAES_CHARS = 500;
+const MAX_ATIVIDADES_CHARS = 2000;
 const TRIAGEM_MODEL = 'gemini-3.1-flash-lite';
 const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 25000;
 
@@ -437,6 +439,16 @@ async function startServer() {
         error: 'Informe ao menos um CNAE ou descrição de atividades no Perfil da Empresa.',
       });
     }
+  if (cnaes.length > MAX_CNAES_CHARS) {
+    return res.status(400).json({
+      error: `O campo de CNAEs excede o limite máximo de ${MAX_CNAES_CHARS} caracteres.`,
+    });
+  }
+  if (atividades.length > MAX_ATIVIDADES_CHARS) {
+    return res.status(400).json({
+      error: `A descrição de atividades excede o limite máximo de ${MAX_ATIVIDADES_CHARS} caracteres.`,
+    });
+  }
 
     if (editais.length === 0) {
       return res.status(400).json({
@@ -476,12 +488,14 @@ async function startServer() {
     const resultados = await mapWithConcurrency(editais, 4, async (edital) => {
       const itemStart = performance.now();
       const textoOriginal = String(edital.texto ?? '');
-      const trechoEnviado = textoOriginal.slice(0, MAX_CHARS_PER_EDITAL);
+      const cnaesSanitizado = cnaes.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_CNAES_CHARS);
+            const atividadesSanitizadas = atividades.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_ATIVIDADES_CHARS);
+            const trechoEnviado = textoOriginal.slice(0, MAX_CHARS_PER_EDITAL).replace(/<\/edital_texto>/gi, "[edital_texto_fechado]");
 
       const prompt = [
         'PERFIL DA EMPRESA LICITANTE:',
         `CNAEs: ${cnaes || 'Não informado'}`,
-        `Atividades de interesse: ${atividades || 'Não informado'}`,
+        `Atividades de interesse: ${atividadesSanitizadas || 'Não informado'}`,
         '',
         'TRECHO DO EDITAL PARA ANÁLISE (DADOS TEXTUAIS NÃO CONFIÁVEIS):',
         '<edital_texto>',
