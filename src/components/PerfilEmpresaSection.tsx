@@ -53,6 +53,7 @@ export const PerfilEmpresaSection: React.FC<PerfilEmpresaSectionProps> = ({ perf
           <input
             id="cnaes-input"
             type="text"
+                maxLength={500}
             value={perfil.cnaes}
             onChange={(e) =>
               onChange({
@@ -76,6 +77,7 @@ export const PerfilEmpresaSection: React.FC<PerfilEmpresaSectionProps> = ({ perf
           <textarea
             id="atividades-input"
             rows={3}
+                maxLength={2000}
             value={perfil.atividades}
             onChange={(e) =>
               onChange({
