@@ -24,4 +24,17 @@ describe("Regras de segurança e validação do projeto", () => {
     assert.match(exportSource, /escaparCSV/);
     assert.match(exportSource, /\\uFEFF/);
   });
+  it("aplica CSP, headers defensivos e validação de Host contra DNS Rebinding (SEC-05)", () => {
+    const serverSource = fs.readFileSync("server.ts", "utf8");
+    assert.match(serverSource, /Content-Security-Policy/);
+    assert.match(serverSource, /Referrer-Policy/);
+    assert.match(serverSource, /Host não autorizado para instância local/);
+  });
+
+  it("valida datas PNCP e não expõe details brutos de erro ao cliente (SEC-07)", () => {
+    const serverSource = fs.readFileSync("server.ts", "utf8");
+    assert.match(serverSource, /Parâmetros de data inválidos/);
+    assert.doesNotMatch(serverSource, /details:\s*errBody/);
+    assert.doesNotMatch(serverSource, /details:\s*err instanceof Error/);
+  });
 });
