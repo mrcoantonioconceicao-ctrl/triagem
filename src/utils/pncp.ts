@@ -25,3 +25,18 @@ export function extrairNumeroControlePncp(texto: string): string | null {
   const match = texto.match(/\b(\d{14}-1-\d+\/\d{4})\b/);
   return match ? match[1] : null;
 }
+
+export function sanitizarLinkOrigem(url?: string | null): string | null {
+  if (!url) return null;
+  const limpa = url.trim();
+  if (!limpa) return null;
+  try {
+    const parsed = new URL(limpa);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
