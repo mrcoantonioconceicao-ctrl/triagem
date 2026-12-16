@@ -1,3 +1,4 @@
+import { montarUrlPncp, sanitizarLinkOrigem } from "../src/utils/pncp.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -36,5 +37,16 @@ describe("Regras de segurança e validação do projeto", () => {
     assert.match(serverSource, /Parâmetros de data inválidos/);
     assert.doesNotMatch(serverSource, /details:\s*errBody/);
     assert.doesNotMatch(serverSource, /details:\s*err instanceof Error/);
+  });
+  it("valida sanitizarLinkOrigem, montarUrlPncp e limite de lote no frontend (SEC-09 / SEC-10)", () => {
+    assert.equal(
+      montarUrlPncp("46374500000194-1-000142/2026"),
+      "https://pncp.gov.br/app/editais/46374500000194/2026/142"
+    );
+    assert.equal(montarUrlPncp("invalido"), null);
+    assert.equal(sanitizarLinkOrigem("javascript:alert(1)"), null);
+    assert.equal(sanitizarLinkOrigem("http://exemplo.gov.br/edital"), "http://exemplo.gov.br/edital");
+    const appSource = fs.readFileSync("src/App.tsx", "utf8");
+    assert.match(appSource, /itensParaTriar\.slice\(0,\s*50\)/);
   });
 });

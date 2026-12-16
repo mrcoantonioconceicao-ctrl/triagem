@@ -376,7 +376,7 @@ export default function App() {
             cnaes: perfilAtual.cnaes.slice(0, 500),
             atividades: perfilAtual.atividades.slice(0, 2000),
           },
-          editais: itensParaTriar.map((item) => ({
+          editais: itensParaTriar.slice(0, 50).map((item) => ({
             id: item.id,
             numero_pncp: item.numero_pncp,
             orgao: item.orgao,
