@@ -200,6 +200,11 @@ interface RateLimitRecord {
 }
 const rateLimitMap = new Map<string, RateLimitRecord>();
 
+function resolveClientIp(req: { ip?: string; socket?: { remoteAddress?: string | null } }): string {
+  const rawIp = req.ip || req.socket?.remoteAddress || "127.0.0.1";
+  return String(rawIp).trim() || "127.0.0.1";
+}
+
 function checkRateLimit(ip: string, limit = 20, windowMs = 60000): boolean {
   const now = Date.now();
   const record = rateLimitMap.get(ip);
@@ -226,6 +231,12 @@ setInterval(() => {
 
 async function startServer() {
   const app = express();
+const trustProxyEnv = (process.env.TRUST_PROXY || "").trim();
+if (trustProxyEnv === "true" || trustProxyEnv === "1") {
+  app.set("trust proxy", 1);
+} else {
+  app.set("trust proxy", false);
+}
   const httpServer = http.createServer(app);
 
   // SEC-05: Headers defensivos de segurança, CSP e proteção contra DNS Rebinding
@@ -456,7 +467,7 @@ async function startServer() {
       editais?: EditalTriagemPayload[];
     };
 
-    const clientIp = String(req.ip || req.socket.remoteAddress || '127.0.0.1');
+    const clientIp = resolveClientIp(req);
     if (!checkRateLimit(clientIp, 20, 60000)) {
       return res.status(429).json({
         error: 'Limite de requisições excedido. Aguarde 1 minuto antes de enviar novo lote para triagem.',

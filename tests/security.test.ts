@@ -49,4 +49,9 @@ describe("Regras de segurança e validação do projeto", () => {
     const appSource = fs.readFileSync("src/App.tsx", "utf8");
     assert.match(appSource, /itensParaTriar\.slice\(0,\s*50\)/);
   });
+  it("resolve IP do cliente de forma determinística e segura para rate limit (SEC-11 / #20)", async () => {
+    const serverSource = fs.readFileSync("server.ts", "utf8");
+    assert.match(serverSource, /app\.set\("trust proxy", false\)/);
+    assert.match(serverSource, /function resolveClientIp/);
+  });
 });
