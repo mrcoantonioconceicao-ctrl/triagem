@@ -658,24 +658,37 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     }
   }
 
+  // Variáveis da rotina diária: ALERT_CNAES, ALERT_ATIVIDADES, ALERT_CRON_HOUR, ALERT_CRON_MINUTE, ALERT_TIMEZONE
   let ultimoDiaRotinaDiaria: string | null = null;
-  const alertaHoraDiaria = Math.max(0, Math.min(23, Number(process.env.ALERT_CRON_HOUR ?? 17) || 17));
-  const alertaMinutoDiario = Math.max(0, Math.min(59, Number(process.env.ALERT_CRON_MINUTE ?? 0) || 0));
+  const horaAlertaRaw = Number(process.env.ALERT_CRON_HOUR ?? 17);
+  const alertaHoraDiaria = Math.max(0, Math.min(23, Number.isFinite(horaAlertaRaw) ? horaAlertaRaw : 17));
+  const minutoAlertaRaw = Number(process.env.ALERT_CRON_MINUTE ?? 0);
+  const alertaMinutoDiario = Math.max(0, Math.min(59, Number.isFinite(minutoAlertaRaw) ? minutoAlertaRaw : 0));
 
   setInterval(() => {
-    const avaliacao = deveExecutarRotinaDiaria(
-      new Date(),
-      ultimoDiaRotinaDiaria,
-      alertaHoraDiaria,
-      alertaMinutoDiario,
-      process.env.ALERT_TIMEZONE || "America/Sao_Paulo"
-    );
+    const timezone = (process.env.ALERT_TIMEZONE || "").trim() || "America/Sao_Paulo";
+    let avaliacao: { deveExecutar: boolean; chaveDia: string | null };
+    try {
+      avaliacao = deveExecutarRotinaDiaria(
+        new Date(),
+        ultimoDiaRotinaDiaria,
+        alertaHoraDiaria,
+        alertaMinutoDiario,
+        timezone
+      );
+    } catch (err) {
+      console.error("[rotina-diaria] Falha ao avaliar horário (verifique ALERT_TIMEZONE):", err instanceof Error ? err.message : err);
+      return;
+    }
+
     if (!avaliacao.deveExecutar || !avaliacao.chaveDia) {
       return;
     }
-    ultimoDiaRotinaDiaria = avaliacao.chaveDia;
+
+    const chaveDiaAtual = avaliacao.chaveDia;
+    ultimoDiaRotinaDiaria = chaveDiaAtual;
     const diaFormatado = `${String(alertaHoraDiaria).padStart(2, "0")}:${String(alertaMinutoDiario).padStart(2, "0")}`;
-    console.log(`[rotina-diaria] Janela atingida em ${avaliacao.chaveDia} (${diaFormatado}).`);
+    console.log(`[rotina-diaria] Janela atingida em ${chaveDiaAtual} (${diaFormatado}).`);
 
     void (async () => {
       try {
@@ -685,11 +698,15 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
           console.log("[rotina-diaria] ALERT_CNAES / ALERT_ATIVIDADES não configurados; ciclo automático ignorado.");
           return;
         }
-        const uf = (process.env.ALERT_UF || "").trim().toUpperCase().slice(0, 2);
-        const hoje = new Date();
-        const ymd = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, "");
-        const inicio = ymd(new Date(hoje.getTime() - 7 * 24 * 60 * 60 * 1000));
-        const fim = ymd(hoje);
+
+        const ufRaw = (process.env.ALERT_UF || "").trim().toUpperCase();
+        const uf = ufRaw === "TODAS" ? "" : ufRaw.slice(0, 2);
+
+        const fim = chaveDiaAtual.replace(/-/g, "");
+        const baseLocalDate = new Date(`${chaveDiaAtual}T12:00:00Z`);
+        const inicioDate = new Date(baseLocalDate.getTime() - 7 * 24 * 60 * 60 * 1000);
+        const inicio = inicioDate.toISOString().slice(0, 10).replace(/-/g, "");
+
         const params = new URLSearchParams({
           dataInicial: inicio,
           dataFinal: fim,
@@ -697,23 +714,70 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
           pagina: "1",
           tamanhoPagina: String(Math.min(50, Math.max(1, Number(process.env.ALERT_TAMANHO_PAGINA || 20) || 20)))
         });
-        if (uf && uf !== "TODAS") {
+        if (uf) {
           params.set("uf", uf);
         }
+
         const pncpUrl = `https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?${params.toString()}`;
         const pncpResp = await fetch(pncpUrl, {
-          headers: { Accept: "application/json", "User-Agent": "LicitRadar-DailyAlert/1.0" }
+          headers: { Accept: "application/json", "User-Agent": "LicitRadar-DailyAlert/1.0" },
+          signal: AbortSignal.timeout(15_000)
         });
-        if (!pncpResp.ok || pncpResp.status === 204) {
-          console.log(`[rotina-diaria] Sem editais retornados pelo PNCP (status ${pncpResp.status}).`);
+
+        if (!pncpResp.ok) {
+          console.error(`[rotina-diaria] Falha na consulta ao PNCP (status ${pncpResp.status}).`);
           return;
         }
+        if (pncpResp.status === 204) {
+          console.log("[rotina-diaria] Sem editais retornados pelo PNCP (status 204).");
+          return;
+        }
+
         const payload = (await pncpResp.json()) as { data?: Array<Record<string, unknown>> };
         const itens = Array.isArray(payload.data) ? payload.data.slice(0, 15) : [];
         if (itens.length === 0) {
+          console.log(`[rotina-diaria] Nenhum edital retornado pelo PNCP para ${chaveDiaAtual}.`);
           return;
         }
-        console.log(`[rotina-diaria] ${itens.length} edital(is) recuperado(s) do PNCP para ${avaliacao.chaveDia}.`);
+
+        const termos = `${cnaes} ${atividades}`
+          .toLowerCase()
+          .split(/[^a-z0-9à-ÿ]+/i)
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 3);
+
+        const aderentes: EditalAderenteResumo[] = itens
+          .filter((item) => {
+            if (termos.length === 0) return true;
+            const texto = JSON.stringify(item).toLowerCase();
+            return termos.some((termo) => texto.includes(termo));
+          })
+          .map((item) => {
+            const orgaoObj = (item.orgaoEntidade ?? {}) as Record<string, unknown>;
+            const orgao = String(orgaoObj.razaoSocial ?? item.orgaoEntidadeRazaoSocial ?? "Órgão não informado");
+            const objeto = String(item.objetoCompra ?? item.descricao ?? "Objeto não informado");
+            const valorNum = Number(item.valorTotalEstimado ?? item.valorGlobal ?? 0);
+            const valorFormatado = Number.isFinite(valorNum) && valorNum > 0
+              ? valorNum.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+              : undefined;
+            const link = typeof item.linkSistemaOrigem === "string"
+              ? item.linkSistemaOrigem
+              : typeof item.linkProcessoEletronico === "string"
+                ? item.linkProcessoEletronico
+                : undefined;
+            return { orgao, objeto, valorFormatado, link };
+          });
+
+        console.log(`[rotina-diaria] ${itens.length} edital(is) analisado(s); ${aderentes.length} aderente(s) em ${chaveDiaAtual}.`);
+
+        if (aderentes.length > 0) {
+          await enviarAlertaEmail(
+            aderentes,
+            `rotina-diaria:${chaveDiaAtual}`,
+            itens.length,
+            process.env
+          );
+        }
       } catch (err) {
         console.error("[rotina-diaria] Erro na execução automática:", err instanceof Error ? err.message : err);
       }
