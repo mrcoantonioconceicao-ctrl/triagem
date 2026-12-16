@@ -54,4 +54,9 @@ describe("Regras de segurança e validação do projeto", () => {
     assert.match(serverSource, /app\.set\("trust proxy", false\)/);
     assert.match(serverSource, /function resolveClientIp/);
   });
+  it("expõe configuração de concorrência e cadenciamento para lotes na API Gemini", () => {
+    const serverSource = fs.readFileSync("server.ts", "utf8");
+    assert.match(serverSource, /GEMINI_CONCURRENCY/);
+    assert.match(serverSource, /GEMINI_PACING_MS/);
+  });
 });

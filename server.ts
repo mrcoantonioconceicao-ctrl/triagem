@@ -529,7 +529,18 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
       '- match_escopo: boolean estrito conforme a regra acima.',
     ].join('\n');
 
-    const resultados = await mapWithConcurrency(editais, 4, async (edital) => {
+    const geminiConcurrency = Math.max(1, Math.min(8, Number(process.env.GEMINI_CONCURRENCY || 2) || 2));
+    const geminiPacingMs = Math.max(0, Math.min(15000, Number(process.env.GEMINI_PACING_MS || 4200) || 4200));
+    let lastDispatchAt = 0;
+    const resultados = await mapWithConcurrency(editais, geminiConcurrency, async (edital) => {
+      if (geminiPacingMs > 0) {
+        const now = Date.now();
+        const waitMs = Math.max(0, lastDispatchAt + geminiPacingMs - now);
+        lastDispatchAt = now + waitMs;
+        if (waitMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+        }
+      }
       const itemStart = performance.now();
       const textoOriginal = String(edital.texto ?? '');
       const cnaesSanitizado = cnaes.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_CNAES_CHARS);
