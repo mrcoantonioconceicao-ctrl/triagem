@@ -15,7 +15,7 @@ export function montarUrlPncp(numeroControlePncp: string | null | undefined): st
   const sequencialSemZeros = match[2].replace(/^0+/, '') || '0';
   const ano = match[3];
 
-  return `https://pncp.gov.br/app/editais/${cnpj}/${ano}/${sequencialSemZeros}`;
+  return sanitizarLinkOrigem(`https://pncp.gov.br/app/editais/${cnpj}/${ano}/${sequencialSemZeros}`);
 }
 
 /**
