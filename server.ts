@@ -228,11 +228,38 @@ async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
 
-  // Headers defensivos de segurança
-  app.use((_req, res, next) => {
+  // SEC-05: Headers defensivos de segurança, CSP e proteção contra DNS Rebinding
+  app.use((req, res, next) => {
+    if (LOCAL_HOSTS.has(HOST)) {
+      const rawHostHeader = String(req.headers.host || '').trim().toLowerCase();
+      const hostWithoutPort = rawHostHeader.startsWith('[')
+        ? rawHostHeader.slice(1, rawHostHeader.indexOf(']'))
+        : rawHostHeader.split(':')[0];
+      if (!hostWithoutPort || !LOCAL_HOSTS.has(hostWithoutPort)) {
+        return res.status(403).json({
+          error: 'Host não autorizado para instância local.',
+        });
+      }
+    }
+
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-XSS-Protection', '1; mode=block');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "connect-src 'self' ws: wss:",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+      ].join('; ')
+    );
     next();
   });
 
@@ -276,8 +303,14 @@ async function startServer() {
       const hoje = new Date();
       const quinzeDiasAtras = new Date(hoje.getTime() - 15 * 24 * 60 * 60 * 1000);
 
-      const dataInicial = (body.dataInicial || formatDateYYYYMMDD(quinzeDiasAtras)).replace(/\D/g, '').slice(0, 8);
-      const dataFinal = (body.dataFinal || formatDateYYYYMMDD(hoje)).replace(/\D/g, '').slice(0, 8);
+      const dataInicial = String(body.dataInicial || formatDateYYYYMMDD(quinzeDiasAtras)).replace(/\D/g, '');
+      const dataFinal = String(body.dataFinal || formatDateYYYYMMDD(hoje)).replace(/\D/g, '');
+
+      if (!/^\d{8}$/.test(dataInicial) || !/^\d{8}$/.test(dataFinal) || dataInicial > dataFinal) {
+        return res.status(400).json({
+          error: 'Parâmetros de data inválidos. Informe dataInicial e dataFinal no formato YYYYMMDD com dataInicial <= dataFinal.',
+        });
+      }
       const modalidade = Number(body.codigoModalidadeContratacao) || 6; // 6 = Pregão Eletrônico
       const pagina = Math.max(1, Number(body.pagina) || 1);
       const tamanhoPagina = Math.min(50, Math.max(1, Number(body.tamanhoPagina) || 10));
@@ -309,9 +342,9 @@ async function startServer() {
 
       if (!pncpRes.ok) {
         const errBody = await pncpRes.text().catch(() => '');
+        console.error(`[PNCP] Resposta HTTP ${pncpRes.status}:`, errBody.slice(0, 300));
         return res.status(502).json({
           error: `API PNCP retornou status ${pncpRes.status}. Verifique os parâmetros de consulta ou tente novamente.`,
-          details: errBody.slice(0, 300),
         });
       }
 
@@ -399,7 +432,7 @@ async function startServer() {
         error: isAbort
           ? 'Tempo limite excedido ao consultar a API pública do PNCP (15s).'
           : 'Falha de comunicação com a API pública do PNCP.',
-        details: err instanceof Error ? err.message : String(err),
+
       });
     }
   });
