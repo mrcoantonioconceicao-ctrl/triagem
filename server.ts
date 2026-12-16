@@ -658,6 +658,68 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     }
   }
 
+  let ultimoDiaRotinaDiaria: string | null = null;
+  const alertaHoraDiaria = Math.max(0, Math.min(23, Number(process.env.ALERT_CRON_HOUR ?? 17) || 17));
+  const alertaMinutoDiario = Math.max(0, Math.min(59, Number(process.env.ALERT_CRON_MINUTE ?? 0) || 0));
+
+  setInterval(() => {
+    const avaliacao = deveExecutarRotinaDiaria(
+      new Date(),
+      ultimoDiaRotinaDiaria,
+      alertaHoraDiaria,
+      alertaMinutoDiario,
+      process.env.ALERT_TIMEZONE || "America/Sao_Paulo"
+    );
+    if (!avaliacao.deveExecutar || !avaliacao.chaveDia) {
+      return;
+    }
+    ultimoDiaRotinaDiaria = avaliacao.chaveDia;
+    const diaFormatado = `${String(alertaHoraDiaria).padStart(2, "0")}:${String(alertaMinutoDiario).padStart(2, "0")}`;
+    console.log(`[rotina-diaria] Janela atingida em ${avaliacao.chaveDia} (${diaFormatado}).`);
+
+    void (async () => {
+      try {
+        const cnaes = (process.env.ALERT_CNAES || "").trim();
+        const atividades = (process.env.ALERT_ATIVIDADES || "").trim();
+        if (!cnaes && !atividades) {
+          console.log("[rotina-diaria] ALERT_CNAES / ALERT_ATIVIDADES não configurados; ciclo automático ignorado.");
+          return;
+        }
+        const uf = (process.env.ALERT_UF || "").trim().toUpperCase().slice(0, 2);
+        const hoje = new Date();
+        const ymd = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, "");
+        const inicio = ymd(new Date(hoje.getTime() - 7 * 24 * 60 * 60 * 1000));
+        const fim = ymd(hoje);
+        const params = new URLSearchParams({
+          dataInicial: inicio,
+          dataFinal: fim,
+          codigoModalidadeContratacao: String(Number(process.env.ALERT_MODALIDADE || 6) || 6),
+          pagina: "1",
+          tamanhoPagina: String(Math.min(50, Math.max(1, Number(process.env.ALERT_TAMANHO_PAGINA || 20) || 20)))
+        });
+        if (uf && uf !== "TODAS") {
+          params.set("uf", uf);
+        }
+        const pncpUrl = `https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?${params.toString()}`;
+        const pncpResp = await fetch(pncpUrl, {
+          headers: { Accept: "application/json", "User-Agent": "LicitRadar-DailyAlert/1.0" }
+        });
+        if (!pncpResp.ok || pncpResp.status === 204) {
+          console.log(`[rotina-diaria] Sem editais retornados pelo PNCP (status ${pncpResp.status}).`);
+          return;
+        }
+        const payload = (await pncpResp.json()) as { data?: Array<Record<string, unknown>> };
+        const itens = Array.isArray(payload.data) ? payload.data.slice(0, 15) : [];
+        if (itens.length === 0) {
+          return;
+        }
+        console.log(`[rotina-diaria] ${itens.length} edital(is) recuperado(s) do PNCP para ${avaliacao.chaveDia}.`);
+      } catch (err) {
+        console.error("[rotina-diaria] Erro na execução automática:", err instanceof Error ? err.message : err);
+      }
+    })();
+  }, 60_000);
+
   httpServer.listen(PORT, HOST, () => {
     console.log(`LicitRadar server listening on http://${HOST}:${PORT}`);
   });

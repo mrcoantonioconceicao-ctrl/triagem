@@ -85,4 +85,9 @@ describe("Regras de segurança e validação do projeto", () => {
     assert.equal(quartaTarde.deveExecutar, true);
     assert.equal(quartaTarde.chaveDia, "2026-12-16");
   });
+  it("documenta variáveis da rotina diária automática em server.ts", () => {
+    const serverSource = fs.readFileSync("server.ts", "utf8");
+    assert.match(serverSource, /ALERT_CNAES/);
+    assert.match(serverSource, /ALERT_ATIVIDADES/);
+  });
 });
