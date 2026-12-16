@@ -1,3 +1,4 @@
+import { deveExecutarRotinaDiaria, enviarAlertaEmail, type EditalAderenteResumo } from "./src/utils/alertaEmail.ts";
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';

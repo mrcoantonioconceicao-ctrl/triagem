@@ -1,3 +1,4 @@
+import { deveExecutarRotinaDiaria, formatarResumoAderentes } from "../src/utils/alertaEmail.ts";
 import { montarUrlPncp, sanitizarLinkOrigem } from "../src/utils/pncp.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -58,5 +59,30 @@ describe("Regras de segurança e validação do projeto", () => {
     const serverSource = fs.readFileSync("server.ts", "utf8");
     assert.match(serverSource, /GEMINI_CONCURRENCY/);
     assert.match(serverSource, /GEMINI_PACING_MS/);
+  });
+  it("formata resumo de editais aderentes e respeita agenda seg-sex", () => {
+    const resumo = formatarResumoAderentes(
+      [
+        {
+          numero_pncp: "46374500000194-1-000142/2026",
+          orgao: "Prefeitura Teste",
+          uf: "SC",
+          valor_estimado: 50000,
+          objeto_resumido: "Serviço de TI",
+          link_origem: "javascript:alert(1)"
+        }
+      ],
+      "Teste diário",
+      10
+    );
+    assert.match(resumo.texto, /Link indisponível/);
+    assert.match(resumo.texto, /R\$/);
+
+    const sabado = deveExecutarRotinaDiaria(new Date("2026-12-19T20:00:00Z"), null, 17, 0, "America/Sao_Paulo");
+    assert.equal(sabado.deveExecutar, false);
+
+    const quartaTarde = deveExecutarRotinaDiaria(new Date("2026-12-16T20:05:00Z"), null, 17, 0, "America/Sao_Paulo");
+    assert.equal(quartaTarde.deveExecutar, true);
+    assert.equal(quartaTarde.chaveDia, "2026-12-16");
   });
 });
