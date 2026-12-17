@@ -299,7 +299,11 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     return next();
   });
 
-  app.post("/api/alertas/teste", async (req, res) => {
+  app.get("/api/health", (_req, res) => {
+  res.status(200).json({ status: "ok", service: "licitradar" });
+});
+
+app.post("/api/alertas/teste", async (req, res) => {
     try {
       const destinoRaw = typeof req.body?.para === "string" ? req.body.para.trim() : "";
       const destino = destinoRaw || process.env.ALERT_EMAIL_TO || "mrcoantonioconceicao@gmail.com";
