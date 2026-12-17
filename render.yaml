@@ -18,3 +18,5 @@ services:
         sync: false
       - key: API_ACCESS_TOKEN
         generateValue: true
+      - key: HOST
+        value: 0.0.0.0
