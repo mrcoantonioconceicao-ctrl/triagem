@@ -129,6 +129,27 @@ export default function App() {
   const [triadosHistorico, setTriadosHistorico] = useState<Set<string>>(() =>
     carregarHistoricoTriados()
   );
+  const [tokenAcesso, setTokenAcesso] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem("licitradar_api_token") || "";
+    } catch {
+      return "";
+    }
+  });
+
+  const atualizarTokenAcesso = (valor: string) => {
+    setTokenAcesso(valor);
+    try {
+      const limpo = valor.trim();
+      if (limpo) {
+        window.localStorage.setItem("licitradar_api_token", limpo);
+      } else {
+        window.localStorage.removeItem("licitradar_api_token");
+      }
+    } catch {
+      // ignora erro de armazenamento em ambiente restrito
+    }
+  };
 
   const [triagem, setTriagem] = useState<TriagemBatchResponse | null>(null);
   const [triando, setTriando] = useState(false);
@@ -251,7 +272,7 @@ export default function App() {
 
         const resp = await fetch('/api/pncp/buscar', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(tokenAcesso.trim() ? { 'x-api-token': tokenAcesso.trim() } : {}) },
           body: JSON.stringify({
             dataInicial: cfg.dataInicial.replace(/-/g, ''),
             dataFinal: cfg.dataFinal.replace(/-/g, ''),
@@ -390,7 +411,7 @@ export default function App() {
 
         const resp = await fetch('/api/triagem', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(tokenAcesso.trim() ? { 'x-api-token': tokenAcesso.trim() } : {}) },
           body: JSON.stringify(payload),
         });
 
@@ -606,6 +627,17 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col">
+      <div className="w-full bg-slate-900/90 border-b border-slate-800 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+        <span className="font-medium text-slate-200">Token de Acesso da API (x-api-token)</span>
+        <input
+          type="password"
+          value={tokenAcesso}
+          onChange={(e) => atualizarTokenAcesso(e.target.value)}
+          placeholder="Cole aqui o API_ACCESS_TOKEN do Render"
+          aria-label="Token de Acesso da API"
+          className="w-full sm:w-80 rounded bg-slate-950 border border-slate-700 px-2.5 py-1 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+        />
+      </div>
       {/* Top Bar Contract: 3 zonas separadas por gap-8 */}
       <header className="sticky top-0 z-30 bg-[#090D16]/95 backdrop-blur-sm border-b border-slate-800/80">
         <div className="max-w-[1360px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
