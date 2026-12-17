@@ -282,7 +282,11 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     throw new Error(`[SEC-01] Recusando iniciar em HOST=${HOST} sem API_ACCESS_TOKEN definido no ambiente.`);
   }
 
-  app.use('/api', (req: Request, res: Response, next) => {
+  app.get("/api/health", (_req, res) => {
+  res.status(200).json({ status: "ok", service: "licitradar" });
+});
+
+app.use('/api', (req: Request, res: Response, next) => {
     if (!API_ACCESS_TOKEN) {
       return next();
     }
@@ -299,11 +303,7 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     return next();
   });
 
-  app.get("/api/health", (_req, res) => {
-  res.status(200).json({ status: "ok", service: "licitradar" });
-});
-
-app.post("/api/alertas/teste", async (req, res) => {
+  app.post("/api/alertas/teste", async (req, res) => {
     try {
       const destinoRaw = typeof req.body?.para === "string" ? req.body.para.trim() : "";
       const destino = destinoRaw || process.env.ALERT_EMAIL_TO || "mrcoantonioconceicao@gmail.com";
