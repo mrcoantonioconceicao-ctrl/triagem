@@ -299,6 +299,34 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     return next();
   });
 
+  app.post("/api/alertas/teste", async (req, res) => {
+    try {
+      const destinoRaw = typeof req.body?.para === "string" ? req.body.para.trim() : "";
+      const destino = destinoRaw || process.env.ALERT_EMAIL_TO || "mrcoantonioconceicao@gmail.com";
+      const envTeste: NodeJS.ProcessEnv = {
+        ...process.env,
+        ALERT_EMAIL_TO: destino
+      };
+      const resultado = await enviarAlertaEmail(
+        [
+          {
+            orgao: "Validação Oficial LicitRadar — Teste de entrega de alerta por e-mail via Resend"
+          }
+        ],
+        "teste-endpoint-oficial",
+        1,
+        envTeste
+      );
+      return res.status(resultado.enviado ? 200 : 400).json({
+        ...resultado,
+        destinatario: destino
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro ao disparar alerta de teste.";
+      return res.status(500).json({ enviado: false, erro: msg });
+    }
+  });
+
   // Camada 1: Consulta estruturada à API oficial do PNCP
   app.post('/api/pncp/buscar', async (req: Request, res: Response) => {
     const start = performance.now();
@@ -784,33 +812,7 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     })();
   }, 60_000);
 
-  app.post("/api/alertas/teste", async (req, res) => {
-    try {
-      const destinoRaw = typeof req.body?.para === "string" ? req.body.para.trim() : "";
-      const destino = destinoRaw || process.env.ALERT_EMAIL_TO || "mrcoantonioconceicao@gmail.com";
-      const envTeste: NodeJS.ProcessEnv = {
-        ...process.env,
-        ALERT_EMAIL_TO: destino
-      };
-      const resultado = await enviarAlertaEmail(
-        [
-          {
-            orgao: "Validação Oficial LicitRadar — Teste de entrega de alerta por e-mail via Resend"
-          }
-        ],
-        "teste-endpoint-oficial",
-        1,
-        envTeste
-      );
-      return res.status(resultado.enviado ? 200 : 400).json({
-        ...resultado,
-        destinatario: destino
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro ao disparar alerta de teste.";
-      return res.status(500).json({ enviado: false, erro: msg });
-    }
-  });
+  
 
   httpServer.listen(PORT, HOST, () => {
     console.log(`LicitRadar server listening on http://${HOST}:${PORT}`);
