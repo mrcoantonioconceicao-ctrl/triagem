@@ -254,6 +254,8 @@ export function mapEsferaPncp(esferaId: unknown, razaoSocial: string): EsferaVal
   }
   if (
     nome.includes('GOVERNO DO ESTADO') ||
+    nome.includes('ESTADO DE') ||
+    nome.includes('ESTADO DO') ||
     nome.includes('SECRETARIA DE ESTADO') ||
     nome.includes('ESTADUAL') ||
     nome.includes('DISTRITO FEDERAL')
