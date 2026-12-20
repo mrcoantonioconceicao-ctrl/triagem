@@ -1,4 +1,8 @@
+import { formatarMoedaBRL } from "./export.ts";
 import { sanitizarLinkOrigem } from "./pncp.ts";
+
+const EMAIL_SIMPLE_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RESEND_TIMEOUT_MS = 15_000;
 
 export interface EditalAderenteResumo {
   numero_pncp?: string;
@@ -26,6 +30,9 @@ export function obterConfigAlertaEmail(env: NodeJS.ProcessEnv = process.env): Co
   if (!apiKey || !from || to.length === 0) {
     return null;
   }
+  if (!EMAIL_SIMPLE_REGEX.test(from) || !to.every((email) => EMAIL_SIMPLE_REGEX.test(email))) {
+    return null;
+  }
 
   return { apiKey, from, to };
 }
@@ -35,13 +42,14 @@ export function formatarResumoAderentes(
   contexto: string,
   totalAnalisados: number
 ): { assunto: string; texto: string } {
-  const assunto = `[LicitRadar] ${itens.length} edital(is) aderente(s) — ${contexto}`;
+  const contextoLimpo = contexto.replace(/[\r\n]+/g, " ").trim();
+  const assunto = `[LicitRadar] ${itens.length} edital(is) aderente(s) — ${contextoLimpo}`;
   const linhas = itens.map((item, idx) => {
     const orgao = (item.orgao || "Órgão não informado").trim();
     const uf = (item.uf || "N/I").trim();
     const valor =
       typeof item.valor_estimado === "number" && Number.isFinite(item.valor_estimado)
-        ? item.valor_estimado.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+        ? formatarMoedaBRL(item.valor_estimado)
         : "Não informado";
     const objeto = (item.objeto_resumido || "Objeto não informado").trim();
     const linkSeguro = sanitizarLinkOrigem(item.link_origem) || "Link indisponível";
@@ -54,7 +62,7 @@ export function formatarResumoAderentes(
   });
 
   const texto = [
-    `Contexto: ${contexto}`,
+    `Contexto: ${contextoLimpo}`,
     `Editais analisados no lote: ${totalAnalisados} | Aderentes: ${itens.length}`,
     "",
     ...linhas
@@ -90,12 +98,14 @@ export async function enviarAlertaEmail(
       to: config.to,
       subject: assunto,
       text: texto
-    })
+    }),
+    signal: AbortSignal.timeout(RESEND_TIMEOUT_MS)
   });
 
   if (!resp.ok) {
     const detalhe = await resp.text().catch(() => "");
-    throw new Error(`Falha ao enviar e-mail (${resp.status}): ${detalhe.slice(0, 200)}`);
+    console.error(`[alertaEmail] Resend HTTP ${resp.status}:`, detalhe.slice(0, 200));
+    throw new Error(`Falha ao enviar e-mail (status ${resp.status}).`);
   }
 
   return { enviado: true, motivo: "enviado" };
@@ -116,7 +126,7 @@ export function deveExecutarRotinaDiaria(
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false
+    hourCycle: "h23"
   });
 
   const parts = formatter.formatToParts(agora);

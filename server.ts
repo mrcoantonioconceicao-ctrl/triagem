@@ -12,15 +12,30 @@ import { GoogleGenAI, Type, type Schema } from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
-const HOST = (process.env.HOST || '127.0.0.1').trim();
+export function parseIntEnv(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return fallback;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+const PORT = parseIntEnv(process.env.PORT, 3000, 1, 65535);
+const HOST = (process.env.HOST || '').trim() || '127.0.0.1';
 const API_ACCESS_TOKEN = (process.env.API_ACCESS_TOKEN || '').trim();
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const UFS_VALIDAS = new Set([
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO',
+  'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI',
+  'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+]);
 const MAX_CHARS_PER_EDITAL = 2500;
 const MAX_CNAES_CHARS = 500;
 const MAX_ATIVIDADES_CHARS = 2000;
-const TRIAGEM_MODEL = 'gemini-3.1-flash-lite';
-const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 25000;
+const TRIAGEM_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-3.1-flash-lite';
+const GEMINI_TIMEOUT_MS = parseIntEnv(process.env.GEMINI_TIMEOUT_MS, 25000, 1000, 120000);
+const MAX_RATE_LIMIT_ENTRIES = 10000;
+const MAX_PNCP_RANGE_DAYS = 365;
 
 type EsferaValida = 'FEDERAL' | 'ESTADUAL' | 'MUNICIPAL' | 'NAO_INFORMADO';
 
@@ -181,7 +196,7 @@ function parseSafeTriagemJson(rawText: string): TriagemResultado {
   const record = parsed as Record<string, unknown>;
 
   const ufRaw = typeof record.uf === 'string' ? record.uf.trim().toUpperCase() : '';
-  const uf = /^[A-Z]{2}$/.test(ufRaw) ? ufRaw : ufRaw === 'NAO_INFORMADO' || !ufRaw ? 'NAO_INFORMADO' : ufRaw.slice(0, 14);
+  const uf = UFS_VALIDAS.has(ufRaw) ? ufRaw : 'NAO_INFORMADO';
 
   const esferaRaw = typeof record.esfera === 'string' ? record.esfera.trim().toUpperCase() : '';
   const esferasPermitidas: EsferaValida[] = ['FEDERAL', 'ESTADUAL', 'MUNICIPAL', 'NAO_INFORMADO'];
@@ -209,23 +224,62 @@ function parseSafeTriagemJson(rawText: string): TriagemResultado {
   };
 }
 
-function mapEsferaPncp(esferaId: unknown, razaoSocial: string): EsferaValida {
+export function mapEsferaPncp(esferaId: unknown, razaoSocial: string): EsferaValida {
   const code = typeof esferaId === 'string' ? esferaId.trim().toUpperCase() : '';
   if (code === 'F') return 'FEDERAL';
   if (code === 'E' || code === 'D') return 'ESTADUAL';
   if (code === 'M') return 'MUNICIPAL';
 
   const nome = razaoSocial.toUpperCase();
-  if (nome.includes('MINISTERIO') || nome.includes('MINISTÉRIO') || nome.includes('FEDERAL') || nome.includes('UNIAO')) {
-    return 'FEDERAL';
-  }
-  if (nome.includes('PREFEITURA') || nome.includes('MUNICIPIO') || nome.includes('MUNICÍPIO') || nome.includes('CAMARA MUNICIPAL')) {
+  if (
+    nome.includes('PREFEITURA') ||
+    nome.includes('MUNICIPIO') ||
+    nome.includes('MUNICÍPIO') ||
+    nome.includes('CAMARA MUNICIPAL') ||
+    nome.includes('CÂMARA MUNICIPAL')
+  ) {
     return 'MUNICIPAL';
   }
-  if (nome.includes('ESTADO') || nome.includes('ESTADUAL') || nome.includes('SECRETARIA DE ESTADO')) {
+  if (
+    nome.includes('MINISTERIO') ||
+    nome.includes('MINISTÉRIO') ||
+    nome.includes('GOVERNO FEDERAL') ||
+    nome.includes('UNIÃO FEDERAL') ||
+    nome.includes('UNIAO FEDERAL') ||
+    nome.includes('UNIVERSIDADE FEDERAL') ||
+    nome.includes('INSTITUTO FEDERAL') ||
+    nome.includes('TRIBUNAL REGIONAL FEDERAL')
+  ) {
+    return 'FEDERAL';
+  }
+  if (
+    nome.includes('GOVERNO DO ESTADO') ||
+    nome.includes('SECRETARIA DE ESTADO') ||
+    nome.includes('ESTADUAL') ||
+    nome.includes('DISTRITO FEDERAL')
+  ) {
     return 'ESTADUAL';
   }
   return 'NAO_INFORMADO';
+}
+
+function isValidYYYYMMDD(value: string): boolean {
+  if (!/^\d{8}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(4, 6));
+  const day = Number(value.slice(6, 8));
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function diffDaysYYYYMMDD(inicio: string, fim: string): number {
+  const d1 = Date.UTC(Number(inicio.slice(0, 4)), Number(inicio.slice(4, 6)) - 1, Number(inicio.slice(6, 8)));
+  const d2 = Date.UTC(Number(fim.slice(0, 4)), Number(fim.slice(4, 6)) - 1, Number(fim.slice(6, 8)));
+  return Math.round((d2 - d1) / (24 * 60 * 60 * 1000));
 }
 
 function formatDateYYYYMMDD(date: Date): string {
@@ -235,20 +289,41 @@ function formatDateYYYYMMDD(date: Date): string {
   return `${y}${m}${d}`;
 }
 
-async function runWithRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+async function runWithRetry<T>(
+  fn: () => Promise<T>,
+  maxRetries = 2,
+  signal?: AbortSignal
+): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new Error('Operação cancelada.');
+    }
     try {
       return await fn();
     } catch (err: unknown) {
       lastError = err;
+      if (signal?.aborted) {
+        throw err;
+      }
+      const errObj = isPlainObject(err) ? err : {};
+      const status = typeof errObj.status === 'number' ? errObj.status : typeof errObj.code === 'number' ? errObj.code : undefined;
+      const errCode = typeof errObj.code === 'string' ? errObj.code : '';
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient = msg.includes('429') || msg.includes('503') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('UNAVAILABLE');
+      const isTransientStatus = status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+      const isTransientCode =
+        errCode === 'RESOURCE_EXHAUSTED' ||
+        errCode === 'UNAVAILABLE' ||
+        errCode === 'ECONNRESET' ||
+        errCode === 'ETIMEDOUT';
+      const isTransientMsg = /\b(RESOURCE_EXHAUSTED|UNAVAILABLE|ECONNRESET|ETIMEDOUT)\b/.test(msg);
+      const isTransient = isTransientStatus || isTransientCode || isTransientMsg;
       if (!isTransient || attempt === maxRetries) {
         throw err;
       }
-      const delayMs = 450 * Math.pow(2, attempt);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const baseDelay = 450 * Math.pow(2, attempt);
+      const jitter = Math.floor(Math.random() * 150);
+      await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
     }
   }
   throw lastError;
@@ -290,7 +365,13 @@ function resolveClientIp(req: { ip?: string; socket?: { remoteAddress?: string |
 function checkRateLimit(ip: string, limit = 20, windowMs = 60000): boolean {
   const now = Date.now();
   const record = rateLimitMap.get(ip);
-  if (!record || now > record.resetAt) {
+  if (!record || now >= record.resetAt) {
+    if (!record && rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldestKey = rateLimitMap.keys().next().value;
+      if (oldestKey !== undefined) {
+        rateLimitMap.delete(oldestKey);
+      }
+    }
     rateLimitMap.set(ip, { count: 1, resetAt: now + windowMs });
     return true;
   }
@@ -299,6 +380,30 @@ function checkRateLimit(ip: string, limit = 20, windowMs = 60000): boolean {
   }
   record.count += 1;
   return true;
+}
+
+function timingSafeTokenEquals(expected: string, provided: string): boolean {
+  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  const providedDigest = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  return crypto.timingSafeEqual(expectedDigest, providedDigest);
+}
+
+let cachedGeminiClient: { apiKey: string; client: GoogleGenAI } | null = null;
+function getGeminiClient(apiKey: string): GoogleGenAI {
+  if (!cachedGeminiClient || cachedGeminiClient.apiKey !== apiKey) {
+    cachedGeminiClient = {
+      apiKey,
+      client: new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'LicitRadar/1.0',
+          },
+        },
+      }),
+    };
+  }
+  return cachedGeminiClient.client;
 }
 
 async function startServer() {
@@ -313,6 +418,7 @@ async function startServer() {
   }, 300000).unref();
 
   const app = express();
+  app.disable('x-powered-by');
 const trustProxyEnv = (process.env.TRUST_PROXY || "").trim();
 if (trustProxyEnv === "true" || trustProxyEnv === "1") {
   app.set("trust proxy", 1);
@@ -325,9 +431,18 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
   app.use((req, res, next) => {
     if (LOCAL_HOSTS.has(HOST)) {
       const rawHostHeader = String(req.headers.host || '').trim().toLowerCase();
-      const hostWithoutPort = rawHostHeader.startsWith('[')
-        ? rawHostHeader.slice(1, rawHostHeader.indexOf(']'))
-        : rawHostHeader.split(':')[0];
+      let hostWithoutPort = '';
+      if (rawHostHeader.startsWith('[')) {
+        const closingBracket = rawHostHeader.indexOf(']');
+        if (closingBracket === -1) {
+          return res.status(403).json({
+            error: 'Host não autorizado para instância local.',
+          });
+        }
+        hostWithoutPort = rawHostHeader.slice(1, closingBracket);
+      } else {
+        hostWithoutPort = rawHostHeader.split(':')[0];
+      }
       if (!hostWithoutPort || !LOCAL_HOSTS.has(hostWithoutPort)) {
         return res.status(403).json({
           error: 'Host não autorizado para instância local.',
@@ -335,12 +450,14 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
       }
     }
 
+    const isProd = process.env.NODE_ENV === 'production';
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('X-XSS-Protection', '1; mode=block');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    const isProd = process.env.NODE_ENV === 'production';
+    if (isProd) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     res.setHeader(
       'Content-Security-Policy',
       [
@@ -358,33 +475,37 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     next();
   });
 
-  app.use(express.json({ limit: '5mb' }));
-
   // SEC-01: Bloqueia exposição em interface não-local sem API_ACCESS_TOKEN e valida token nas rotas /api
   if (!LOCAL_HOSTS.has(HOST) && !API_ACCESS_TOKEN) {
     throw new Error(`[SEC-01] Recusando iniciar em HOST=${HOST} sem API_ACCESS_TOKEN definido no ambiente.`);
   }
+  if (!API_ACCESS_TOKEN) {
+    console.warn('[SEC-01] API_ACCESS_TOKEN não definido — modo local aberto em', HOST);
+  } else if (API_ACCESS_TOKEN.length < 24) {
+    console.warn('[SEC-01] API_ACCESS_TOKEN possui menos de 24 caracteres; recomenda-se token com maior entropia.');
+  }
 
   app.get("/api/health", (_req, res) => {
-  res.status(200).json({ status: "ok", service: "licitradar" });
-});
+    res.status(200).json({ status: "ok", service: "licitradar" });
+  });
 
-app.use('/api', (req: Request, res: Response, next) => {
+  app.use('/api', (req: Request, res: Response, next) => {
     if (!API_ACCESS_TOKEN) {
       return next();
     }
     const authHeader = req.header('authorization') || '';
-    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const bearerMatch = authHeader.match(/^bearer\s+(.+)$/i);
+    const bearerToken = bearerMatch ? bearerMatch[1].trim() : '';
     const providedToken = bearerToken || (req.header('x-api-token') || '').trim();
 
-    const expectedBuf = Buffer.from(API_ACCESS_TOKEN, 'utf8');
-    const providedBuf = Buffer.from(providedToken, 'utf8');
-
-    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+    if (!providedToken || !timingSafeTokenEquals(API_ACCESS_TOKEN, providedToken)) {
       return res.status(401).json({ error: 'Não autorizado. Token de acesso inválido ou ausente.' });
     }
     return next();
   });
+
+  // Parser JSON após autenticação para evitar parsing de payload de clientes não autorizados
+  app.use('/api', express.json({ limit: '512kb' }));
 
   app.post("/api/alertas/teste", asyncHandler(async (req, res) => {
     const clientIp = resolveClientIp(req);
@@ -447,48 +568,85 @@ app.use('/api', (req: Request, res: Response, next) => {
   // Camada 1: Consulta estruturada à API oficial do PNCP
   app.post('/api/pncp/buscar', asyncHandler(async (req: Request, res: Response) => {
     const start = performance.now();
+    const clientIp = resolveClientIp(req);
+    if (!checkRateLimit(`pncp:${clientIp}`, 30, 60000)) {
+      return res.status(429).json({
+        error: 'Limite de consultas ao PNCP excedido. Aguarde 1 minuto antes de tentar novamente.',
+      });
+    }
     if (req.body !== undefined && !isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Payload inválido. Envie um objeto JSON.' });
     }
     try {
       const body = (isPlainObject(req.body) ? req.body : {}) as {
-        dataInicial?: string;
-        dataFinal?: string;
-        uf?: string;
-        codigoModalidadeContratacao?: number;
-        pagina?: number;
-        tamanhoPagina?: number;
+        dataInicial?: unknown;
+        dataFinal?: unknown;
+        uf?: unknown;
+        codigoModalidadeContratacao?: unknown;
+        pagina?: unknown;
+        tamanhoPagina?: unknown;
       };
 
       if (body.uf !== undefined && typeof body.uf !== 'string') {
         return res.status(400).json({ error: 'Parâmetro uf inválido.' });
       }
+      const ufNorm = typeof body.uf === 'string' ? body.uf.trim().toUpperCase() : '';
+      if (ufNorm && ufNorm !== 'TODAS' && !UFS_VALIDAS.has(ufNorm)) {
+        return res.status(400).json({ error: 'Parâmetro uf inválido. Informe uma sigla de UF brasileira ou TODAS.' });
+      }
+
+      if (body.dataInicial !== undefined && typeof body.dataInicial !== 'string') {
+        return res.status(400).json({ error: 'Parâmetros de data inválidos. Informe dataInicial e dataFinal no formato YYYYMMDD com dataInicial <= dataFinal.' });
+      }
+      if (body.dataFinal !== undefined && typeof body.dataFinal !== 'string') {
+        return res.status(400).json({ error: 'Parâmetros de data inválidos. Informe dataInicial e dataFinal no formato YYYYMMDD com dataInicial <= dataFinal.' });
+      }
 
       const hoje = new Date();
       const quinzeDiasAtras = new Date(hoje.getTime() - 15 * 24 * 60 * 60 * 1000);
 
-      const dataInicial = String(body.dataInicial || formatDateYYYYMMDD(quinzeDiasAtras)).replace(/\D/g, '');
-      const dataFinal = String(body.dataFinal || formatDateYYYYMMDD(hoje)).replace(/\D/g, '');
+      const dataInicialRaw = (typeof body.dataInicial === 'string' && body.dataInicial.trim()
+        ? body.dataInicial.trim()
+        : formatDateYYYYMMDD(quinzeDiasAtras)).replace(/-/g, '');
+      const dataFinalRaw = (typeof body.dataFinal === 'string' && body.dataFinal.trim()
+        ? body.dataFinal.trim()
+        : formatDateYYYYMMDD(hoje)).replace(/-/g, '');
 
-      if (!/^\d{8}$/.test(dataInicial) || !/^\d{8}$/.test(dataFinal) || dataInicial > dataFinal) {
+      if (
+        !isValidYYYYMMDD(dataInicialRaw) ||
+        !isValidYYYYMMDD(dataFinalRaw) ||
+        dataInicialRaw > dataFinalRaw ||
+        diffDaysYYYYMMDD(dataInicialRaw, dataFinalRaw) > MAX_PNCP_RANGE_DAYS
+      ) {
         return res.status(400).json({
-          error: 'Parâmetros de data inválidos. Informe dataInicial e dataFinal no formato YYYYMMDD com dataInicial <= dataFinal.',
+          error: `Parâmetros de data inválidos. Informe dataInicial e dataFinal no formato YYYYMMDD com dataInicial <= dataFinal (máx. ${MAX_PNCP_RANGE_DAYS} dias).`,
         });
       }
-      const modalidade = Number(body.codigoModalidadeContratacao) || 6; // 6 = Pregão Eletrônico
-      const pagina = Math.max(1, Number(body.pagina) || 1);
-      const tamanhoPagina = Math.min(50, Math.max(1, Number(body.tamanhoPagina) || 10));
+
+      const modalidadeNum = body.codigoModalidadeContratacao === undefined ? 6 : Number(body.codigoModalidadeContratacao);
+      const paginaNum = body.pagina === undefined ? 1 : Number(body.pagina);
+      const tamanhoNum = body.tamanhoPagina === undefined ? 10 : Number(body.tamanhoPagina);
+
+      if (!Number.isInteger(modalidadeNum) || modalidadeNum < 1 || modalidadeNum > 99) {
+        return res.status(400).json({ error: 'Parâmetro codigoModalidadeContratacao inválido.' });
+      }
+      if (!Number.isInteger(paginaNum) || paginaNum < 1 || paginaNum > 1000) {
+        return res.status(400).json({ error: 'Parâmetro pagina inválido.' });
+      }
+      if (!Number.isInteger(tamanhoNum) || tamanhoNum < 1 || tamanhoNum > 50) {
+        return res.status(400).json({ error: 'Parâmetro tamanhoPagina inválido (1 a 50).' });
+      }
 
       const params = new URLSearchParams({
-        dataInicial,
-        dataFinal,
-        codigoModalidadeContratacao: String(modalidade),
-        pagina: String(pagina),
-        tamanhoPagina: String(tamanhoPagina),
+        dataInicial: dataInicialRaw,
+        dataFinal: dataFinalRaw,
+        codigoModalidadeContratacao: String(modalidadeNum),
+        pagina: String(paginaNum),
+        tamanhoPagina: String(tamanhoNum),
       });
 
-      if (body.uf && body.uf !== 'TODAS') {
-        params.set('uf', body.uf.toUpperCase().slice(0, 2));
+      if (ufNorm && ufNorm !== 'TODAS') {
+        params.set('uf', ufNorm);
       }
 
       const url = `https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?${params.toString()}`;
@@ -519,7 +677,7 @@ app.use('/api', (req: Request, res: Response, next) => {
           totalRegistros: 0,
           totalPaginas: 0,
           paginasRestantes: 0,
-          pagina,
+          pagina: paginaNum,
           tempo_ms,
         });
       }
@@ -532,28 +690,40 @@ app.use('/api', (req: Request, res: Response, next) => {
       };
 
       const rawItems = Array.isArray(data.data) ? data.data : [];
-      const itens = rawItems.map((item, idx) => {
-        const orgaoEntidade = (item.orgaoEntidade ?? {}) as Record<string, unknown>;
-        const unidadeOrgao = (item.unidadeOrgao ?? {}) as Record<string, unknown>;
+      const itens = rawItems.map((item) => {
+        const orgaoEntidade = isPlainObject(item.orgaoEntidade) ? item.orgaoEntidade : {};
+        const unidadeOrgao = isPlainObject(item.unidadeOrgao) ? item.unidadeOrgao : {};
         const razaoSocial = String(orgaoEntidade.razaoSocial || 'Órgão Público não identificado');
-        const ufSigla = String(unidadeOrgao.ufSigla || 'NAO_INFORMADO').toUpperCase();
+        const ufSiglaRaw = String(unidadeOrgao.ufSigla || '').trim().toUpperCase();
+        const ufSigla = UFS_VALIDAS.has(ufSiglaRaw) ? ufSiglaRaw : 'NAO_INFORMADO';
         const municipio = String(unidadeOrgao.municipioNome || '');
         const esfera = mapEsferaPncp(orgaoEntidade.esferaId ?? item.esferaId, razaoSocial);
         const cnpjOrgao = String(orgaoEntidade.cnpj || '').replace(/\D/g, '');
         const seqCompra = item.sequencialCompra !== undefined ? String(item.sequencialCompra).padStart(6, '0') : '';
         const anoCompra = item.anoCompra !== undefined ? String(item.anoCompra) : '';
-        const controleFallback =
-          cnpjOrgao.length === 14 && seqCompra && anoCompra
-            ? `${cnpjOrgao}-1-${seqCompra}/${anoCompra}`
-            : `PNCP-${Date.now()}-${idx}`;
-        const numeroControle = String(item.numeroControlePNCP || controleFallback);
         const modalidadeNome = String(item.modalidadeNome || 'Pregão Eletrônico');
         const objetoCompra = String(item.objetoCompra || 'Objeto não informado pela API PNCP.');
         const infoComplementar = item.informacaoComplementar ? String(item.informacaoComplementar) : '';
         const valorRaw = item.valorTotalEstimado;
-        const valorEstimado = typeof valorRaw === 'number' && Number.isFinite(valorRaw) ? valorRaw : null;
-        const dataPub = String(item.dataPublicacaoPncp || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
-        const linkSistema = item.linkSistemaOrigem ? String(item.linkSistemaOrigem) : undefined;
+        const valorEstimado =
+          valorRaw !== undefined && valorRaw !== null && valorRaw !== ''
+            ? parseValorMonetario(valorRaw)
+            : null;
+        const dataPub = String(item.dataPublicacaoPncp || '').slice(0, 10) || formatDateYYYYMMDD(new Date()).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+        const hashFallback = crypto
+          .createHash('sha256')
+          .update(`${razaoSocial}|${objetoCompra}|${dataPub}|${valorEstimado ?? ''}`)
+          .digest('hex')
+          .slice(0, 12);
+        const controleFallback =
+          cnpjOrgao.length === 14 && seqCompra && anoCompra
+            ? `${cnpjOrgao}-1-${seqCompra}/${anoCompra}`
+            : `PNCP-${hashFallback}`;
+        const numeroControle = String(item.numeroControlePNCP || controleFallback);
+        const idHash = crypto.createHash('sha256').update(numeroControle).digest('hex').slice(0, 10);
+        const linkSistema = typeof item.linkSistemaOrigem === 'string'
+          ? sanitizarLinkOrigem(item.linkSistemaOrigem) ?? undefined
+          : undefined;
 
         const textoMontado = [
           `${modalidadeNome.toUpperCase()} — PNCP ${numeroControle}`,
@@ -567,7 +737,7 @@ app.use('/api', (req: Request, res: Response, next) => {
           .join('\n\n');
 
         return {
-          id: `pncp-${numeroControle.replace(/[^a-zA-Z0-9-]/g, '_')}`,
+          id: `pncp-${numeroControle.replace(/[^a-zA-Z0-9-]/g, '_')}-${idHash}`,
           numero_pncp: numeroControle,
           orgao: razaoSocial,
           uf: ufSigla,
@@ -584,10 +754,10 @@ app.use('/api', (req: Request, res: Response, next) => {
       const tempo_ms = Math.round(performance.now() - start);
       return res.json({
         itens,
-        totalRegistros: data.totalRegistros ?? itens.length,
-        totalPaginas: data.totalPaginas ?? null,
-        paginasRestantes: data.paginasRestantes ?? null,
-        pagina,
+        totalRegistros: typeof data.totalRegistros === 'number' ? data.totalRegistros : itens.length,
+        totalPaginas: typeof data.totalPaginas === 'number' ? data.totalPaginas : null,
+        paginasRestantes: typeof data.paginasRestantes === 'number' ? data.paginasRestantes : null,
+        pagina: paginaNum,
         tempo_ms,
       });
     } catch (err: unknown) {
@@ -704,14 +874,7 @@ app.use('/api', (req: Request, res: Response, next) => {
       });
     }
 
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+    const ai = getGeminiClient(apiKey);
 
     const systemInstruction = [
       'Você é um classificador estrito de editais de licitações públicas.',
@@ -738,8 +901,8 @@ app.use('/api', (req: Request, res: Response, next) => {
     };
     res.on('close', onClientClose);
 
-    const geminiConcurrency = Math.max(1, Math.min(8, Number(process.env.GEMINI_CONCURRENCY || 2) || 2));
-    const geminiPacingMs = Math.max(0, Math.min(15000, Number(process.env.GEMINI_PACING_MS || 4200) || 4200));
+    const geminiConcurrency = parseIntEnv(process.env.GEMINI_CONCURRENCY, 2, 1, 8);
+    const geminiPacingMs = parseIntEnv(process.env.GEMINI_PACING_MS, 4200, 0, 15000);
     let lastDispatchAt = 0;
 
     let resultados;
@@ -817,7 +980,7 @@ app.use('/api', (req: Request, res: Response, next) => {
                 abortSignal: AbortSignal.any([clientDisconnectController.signal, timeoutSignal]),
               },
             });
-          });
+          }, 2, clientDisconnectController.signal);
 
           const rawText = response.text ?? '';
           const parsed = parseSafeTriagemJson(rawText);
@@ -839,7 +1002,7 @@ app.use('/api', (req: Request, res: Response, next) => {
           };
         } catch (err: unknown) {
           const duracao_ms = Math.round(performance.now() - itemStart);
-          const message = err instanceof Error ? err.message : 'Erro desconhecido ao processar edital.';
+          console.error(`[triagem] Erro ao processar edital ${edital.id}:`, err instanceof Error ? err.message : err);
           return {
             id: edital.id,
             numero_pncp: edital.numero_pncp || edital.id,
@@ -852,7 +1015,9 @@ app.use('/api', (req: Request, res: Response, next) => {
             caracteres_originais: textoOriginal.length,
             duracao_ms,
             ok: false,
-            erro: message,
+            erro: clientDisconnectController.signal.aborted
+              ? 'Requisição cancelada pelo cliente.'
+              : 'Falha ao classificar edital no serviço de IA.',
           };
         }
       });
@@ -875,6 +1040,10 @@ app.use('/api', (req: Request, res: Response, next) => {
     });
   }));
 
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Rota da API não encontrada.' });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -887,22 +1056,24 @@ app.use('/api', (req: Request, res: Response, next) => {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distDir, 'index.html'));
-      });
+    if (!fs.existsSync(distDir)) {
+      throw new Error(`Diretório dist/ não encontrado em ${distDir}. Execute 'npm run build' antes de iniciar em produção.`);
     }
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
   }
 
   // Variáveis da rotina diária: ALERT_CNAES, ALERT_ATIVIDADES, ALERT_CRON_HOUR, ALERT_CRON_MINUTE, ALERT_TIMEZONE
   let ultimoDiaRotinaDiaria: string | null = null;
-  const horaAlertaRaw = Number(process.env.ALERT_CRON_HOUR ?? 17);
-  const alertaHoraDiaria = Math.max(0, Math.min(23, Number.isFinite(horaAlertaRaw) ? horaAlertaRaw : 17));
-  const minutoAlertaRaw = Number(process.env.ALERT_CRON_MINUTE ?? 0);
-  const alertaMinutoDiario = Math.max(0, Math.min(59, Number.isFinite(minutoAlertaRaw) ? minutoAlertaRaw : 0));
+  let rotinaDiariaEmAndamento = false;
+  const alertaHoraDiaria = parseIntEnv(process.env.ALERT_CRON_HOUR, 17, 0, 23);
+  const alertaMinutoDiario = parseIntEnv(process.env.ALERT_CRON_MINUTE, 0, 0, 59);
 
-  setInterval(() => {
+  const dailyTimer = setInterval(() => {
+    if (rotinaDiariaEmAndamento) return;
+
     const timezone = (process.env.ALERT_TIMEZONE || "").trim() || "America/Sao_Paulo";
     let avaliacao: { deveExecutar: boolean; chaveDia: string | null };
     try {
@@ -923,9 +1094,9 @@ app.use('/api', (req: Request, res: Response, next) => {
     }
 
     const chaveDiaAtual = avaliacao.chaveDia;
-    ultimoDiaRotinaDiaria = chaveDiaAtual;
     const diaFormatado = `${String(alertaHoraDiaria).padStart(2, "0")}:${String(alertaMinutoDiario).padStart(2, "0")}`;
     console.log(`[rotina-diaria] Janela atingida em ${chaveDiaAtual} (${diaFormatado}).`);
+    rotinaDiariaEmAndamento = true;
 
     void (async () => {
       try {
@@ -933,23 +1104,29 @@ app.use('/api', (req: Request, res: Response, next) => {
         const atividades = (process.env.ALERT_ATIVIDADES || "").trim();
         if (!cnaes && !atividades) {
           console.log("[rotina-diaria] ALERT_CNAES / ALERT_ATIVIDADES não configurados; ciclo automático ignorado.");
+          ultimoDiaRotinaDiaria = chaveDiaAtual;
           return;
         }
 
         const ufRaw = (process.env.ALERT_UF || "").trim().toUpperCase();
-        const uf = ufRaw === "TODAS" ? "" : ufRaw.slice(0, 2);
+        const uf = ufRaw && ufRaw !== "TODAS" && UFS_VALIDAS.has(ufRaw) ? ufRaw : "";
+        if (ufRaw && ufRaw !== "TODAS" && !uf) {
+          console.warn(`[rotina-diaria] ALERT_UF inválido ('${ufRaw}'); consultando todas as UFs.`);
+        }
 
         const fim = chaveDiaAtual.replace(/-/g, "");
         const baseLocalDate = new Date(`${chaveDiaAtual}T12:00:00Z`);
         const inicioDate = new Date(baseLocalDate.getTime() - 7 * 24 * 60 * 60 * 1000);
         const inicio = inicioDate.toISOString().slice(0, 10).replace(/-/g, "");
+        const tamanhoPagina = parseIntEnv(process.env.ALERT_TAMANHO_PAGINA, 20, 1, 50);
+        const modalidade = parseIntEnv(process.env.ALERT_MODALIDADE, 6, 1, 99);
 
         const params = new URLSearchParams({
           dataInicial: inicio,
           dataFinal: fim,
-          codigoModalidadeContratacao: String(Number(process.env.ALERT_MODALIDADE || 6) || 6),
+          codigoModalidadeContratacao: String(modalidade),
           pagina: "1",
-          tamanhoPagina: String(Math.min(50, Math.max(1, Number(process.env.ALERT_TAMANHO_PAGINA || 20) || 20)))
+          tamanhoPagina: String(tamanhoPagina),
         });
         if (uf) {
           params.set("uf", uf);
@@ -962,32 +1139,43 @@ app.use('/api', (req: Request, res: Response, next) => {
         });
 
         if (!pncpResp.ok) {
-          console.error(`[rotina-diaria] Falha na consulta ao PNCP (status ${pncpResp.status}).`);
+          console.error(`[rotina-diaria] Falha na consulta ao PNCP (status ${pncpResp.status}). Tentará novamente no próximo ciclo.`);
           return;
         }
         if (pncpResp.status === 204) {
           console.log("[rotina-diaria] Sem editais retornados pelo PNCP (status 204).");
+          ultimoDiaRotinaDiaria = chaveDiaAtual;
           return;
         }
 
         const payload = (await pncpResp.json()) as { data?: Array<Record<string, unknown>> };
-        const itens = Array.isArray(payload.data) ? payload.data.slice(0, 15) : [];
+        const itens = Array.isArray(payload.data) ? payload.data.slice(0, tamanhoPagina) : [];
         if (itens.length === 0) {
           console.log(`[rotina-diaria] Nenhum edital retornado pelo PNCP para ${chaveDiaAtual}.`);
+          ultimoDiaRotinaDiaria = chaveDiaAtual;
           return;
         }
 
-        const termos = `${cnaes} ${atividades}`
+        // Usa apenas termos semânticos (ignora fragmentos puramente numéricos de CNAE)
+        const termos = atividades
           .toLowerCase()
-          .split(/[^a-z0-9à-ÿ]+/i)
+          .split(/[^a-zà-ÿ0-9]+/i)
           .map((t) => t.trim())
-          .filter((t) => t.length >= 3);
+          .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
 
         const aderentes: EditalAderenteResumo[] = itens
           .filter((item) => {
             if (termos.length === 0) return true;
-            const texto = JSON.stringify(item).toLowerCase();
-            return termos.some((termo) => texto.includes(termo));
+            const orgaoObj = isPlainObject(item.orgaoEntidade) ? item.orgaoEntidade : {};
+            const textoSemantico = [
+              String(item.objetoCompra ?? ''),
+              String(item.informacaoComplementar ?? ''),
+              String(item.descricao ?? ''),
+              String(orgaoObj.razaoSocial ?? ''),
+            ]
+              .join(' ')
+              .toLowerCase();
+            return termos.some((termo) => textoSemantico.includes(termo));
           })
           .map((item) => mapearEditalDiarioParaResumo(item));
 
@@ -1002,13 +1190,15 @@ app.use('/api', (req: Request, res: Response, next) => {
           );
           console.log(`[rotina-diaria] Status envio e-mail: enviado=${envio.enviado} motivo=${envio.motivo}`);
         }
+        ultimoDiaRotinaDiaria = chaveDiaAtual;
       } catch (err) {
-        console.error("[rotina-diaria] Erro na execução automática:", err instanceof Error ? err.message : err);
+        console.error("[rotina-diaria] Erro na execução automática (tentará novamente no próximo ciclo):", err instanceof Error ? err.message : err);
+      } finally {
+        rotinaDiariaEmAndamento = false;
       }
     })();
   }, 60_000);
-
-  
+  dailyTimer.unref();
 
   // Middleware global de tratamento de erros (retorna JSON em vez de HTML/stack trace)
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -1022,6 +1212,15 @@ app.use('/api', (req: Request, res: Response, next) => {
   httpServer.listen(PORT, HOST, () => {
     console.log(`LicitRadar server listening on http://${HOST}:${PORT}`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`[server] Recebido ${signal}; encerrando graciosamente...`);
+    clearInterval(dailyTimer);
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 const isDirectExecution =

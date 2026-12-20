@@ -4,19 +4,47 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: GEMINI_TIMEOUT_MS
+        value: "25000"
+      - key: GEMINI_CONCURRENCY
+        value: "2"
+      - key: GEMINI_PACING_MS
+        value: "4200"
       - key: RESEND_API_KEY
         sync: false
       - key: ALERT_EMAIL_FROM
-        value: onboarding@resend.dev
+        sync: false
       - key: ALERT_EMAIL_TO
         sync: false
       - key: API_ACCESS_TOKEN
         generateValue: true
-      - key: HOST
-        value: 0.0.0.0
+      - key: ALERT_CRON_HOUR
+        value: "17"
+      - key: ALERT_CRON_MINUTE
+        value: "0"
+      - key: ALERT_TIMEZONE
+        value: America/Sao_Paulo
+      - key: ALERT_CNAES
+        sync: false
+      - key: ALERT_ATIVIDADES
+        sync: false
+      - key: ALERT_UF
+        value: TODAS
+      - key: ALERT_MODALIDADE
+        value: "6"
+      - key: ALERT_TAMANHO_PAGINA
+        value: "20"
