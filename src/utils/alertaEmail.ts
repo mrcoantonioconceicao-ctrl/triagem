@@ -30,7 +30,8 @@ export function obterConfigAlertaEmail(env: NodeJS.ProcessEnv = process.env): Co
   if (!apiKey || !from || to.length === 0) {
     return null;
   }
-  if (!EMAIL_SIMPLE_REGEX.test(from) || !to.every((email) => EMAIL_SIMPLE_REGEX.test(email))) {
+  const enderecoFrom = from.match(/<([^>]+)>$/)?.[1] ?? from;
+  if (!EMAIL_SIMPLE_REGEX.test(enderecoFrom) || !to.every((email) => EMAIL_SIMPLE_REGEX.test(email))) {
     return null;
   }
 
