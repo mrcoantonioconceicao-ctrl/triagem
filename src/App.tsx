@@ -138,6 +138,7 @@ export default function App() {
   });
 
   const atualizarTokenAcesso = (valor: string) => {
+    tokenAcessoRef.current = valor;
     setTokenAcesso(valor);
     try {
       const limpo = valor.trim();
@@ -183,6 +184,10 @@ export default function App() {
   triagemRef.current = triagem;
   const somMutadoRef = useRef(somMutado);
   somMutadoRef.current = somMutado;
+  const tokenAcessoRef = useRef(tokenAcesso);
+  useEffect(() => {
+    tokenAcessoRef.current = tokenAcesso;
+  }, [tokenAcesso]);
   const cicloLockRef = useRef(false);
 
   const editaisFiltrados = useMemo(
@@ -270,9 +275,10 @@ export default function App() {
           mensagem: `Coletando página ${pagina} de ${cfg.maxPaginas} no PNCP...`,
         });
 
+        const token = tokenAcessoRef.current.trim();
         const resp = await fetch('/api/pncp/buscar', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(tokenAcesso.trim() ? { 'x-api-token': tokenAcesso.trim() } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(token ? { 'x-api-token': token } : {}) },
           body: JSON.stringify({
             dataInicial: cfg.dataInicial.replace(/-/g, ''),
             dataFinal: cfg.dataFinal.replace(/-/g, ''),
@@ -409,9 +415,10 @@ export default function App() {
           })),
         };
 
+        const token = tokenAcessoRef.current.trim();
         const resp = await fetch('/api/triagem', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(tokenAcesso.trim() ? { 'x-api-token': tokenAcesso.trim() } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(token ? { 'x-api-token': token } : {}) },
           body: JSON.stringify(payload),
         });
 

@@ -1,6 +1,7 @@
-import { deveExecutarRotinaDiaria, enviarAlertaEmail, type EditalAderenteResumo } from "./src/utils/alertaEmail.ts";
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import { deveExecutarRotinaDiaria, enviarAlertaEmail, type EditalAderenteResumo } from "./src/utils/alertaEmail.ts";
+import { sanitizarLinkOrigem } from "./src/utils/pncp.ts";
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import crypto from 'crypto';
 import http from 'http';
@@ -69,6 +70,89 @@ const TRIAGEM_RESPONSE_SCHEMA: Schema = {
   required: ['uf', 'esfera', 'valor_estimado', 'objeto_resumido', 'match_escopo'],
 };
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function sanitizarCampoPerfil(valor: string, maxChars: number): string {
+  return valor
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/<\/?\s*edital_texto\b[^>]*>/gi, '[edital_texto_fechado]')
+    .trim()
+    .slice(0, maxChars);
+}
+
+export function sanitizarTextoEdital(valor: string, maxChars: number): string {
+  return valor
+    .slice(0, maxChars)
+    .replace(/<\/?\s*edital_texto\b[^>]*>/gi, '[edital_texto_fechado]');
+}
+
+export function parseValorMonetario(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  }
+  const str = String(raw ?? '').replace(/[^\d.,-]/g, '').trim();
+  if (!str) return 0;
+
+  const lastComma = str.lastIndexOf(',');
+  const lastDot = str.lastIndexOf('.');
+  let normalized = str;
+
+  if (lastComma > lastDot) {
+    // Formato pt-BR: 1.500,50 ou 1500,50
+    normalized = str.replace(/\./g, '').replace(',', '.');
+  } else if (lastDot > lastComma && lastComma !== -1) {
+    // Formato en-US: 1,500.50
+    normalized = str.replace(/,/g, '');
+  } else if (lastComma !== -1) {
+    normalized = str.replace(',', '.');
+  }
+
+  const valorNum = Number(normalized);
+  return Number.isFinite(valorNum) && valorNum >= 0 ? valorNum : 0;
+}
+
+export function mapearEditalDiarioParaResumo(item: Record<string, unknown>): EditalAderenteResumo {
+  const orgaoObj = isPlainObject(item.orgaoEntidade) ? item.orgaoEntidade : {};
+  const unidadeObj = isPlainObject(item.unidadeOrgao) ? item.unidadeOrgao : {};
+  const orgao = String(orgaoObj.razaoSocial ?? item.orgaoEntidadeRazaoSocial ?? 'Órgão não informado').trim();
+  const uf = String(unidadeObj.ufSigla ?? 'NAO_INFORMADO').trim().toUpperCase();
+  const numeroPncp = item.numeroControlePNCP ? String(item.numeroControlePNCP).trim() : undefined;
+  const objetoBruto = String(item.objetoCompra ?? item.descricao ?? 'Objeto não informado').trim();
+  const valorRaw = item.valorTotalEstimado ?? item.valorGlobal;
+  const valorNum = typeof valorRaw === 'number' ? valorRaw : Number(valorRaw);
+  const valorEstimado =
+    valorRaw !== undefined && valorRaw !== null && Number.isFinite(valorNum) && valorNum >= 0
+      ? valorNum
+      : undefined;
+  const linkBruto =
+    typeof item.linkSistemaOrigem === 'string'
+      ? item.linkSistemaOrigem
+      : typeof item.linkProcessoEletronico === 'string'
+        ? item.linkProcessoEletronico
+        : null;
+
+  return {
+    numero_pncp: numeroPncp,
+    orgao: orgao || 'Órgão não informado',
+    uf: uf || 'NAO_INFORMADO',
+    valor_estimado: valorEstimado,
+    objeto_resumido: (objetoBruto || 'Objeto não informado').slice(0, 180),
+    link_origem: sanitizarLinkOrigem(linkBruto),
+  };
+}
+
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
 function stripMarkdownFences(raw: string): string {
   let cleaned = raw.trim();
   // Remove opening ```json or ``` fences and closing ``` fences
@@ -105,14 +189,11 @@ function parseSafeTriagemJson(rawText: string): TriagemResultado {
     ? (esferaRaw as EsferaValida)
     : 'NAO_INFORMADO';
 
-  const valorNum = typeof record.valor_estimado === 'number'
-    ? record.valor_estimado
-    : Number(String(record.valor_estimado ?? '0').replace(/[^\d.,-]/g, '').replace(',', '.'));
-  const valor_estimado = Number.isFinite(valorNum) && valorNum >= 0 ? valorNum : 0;
+  const valor_estimado = parseValorMonetario(record.valor_estimado);
 
   const objeto_resumido =
     typeof record.objeto_resumido === 'string' && record.objeto_resumido.trim().length > 0
-      ? record.objeto_resumido.trim()
+      ? record.objeto_resumido.trim().slice(0, 180)
       : 'Objeto não especificado no trecho analisado.';
 
   if (typeof record.match_escopo !== 'boolean') {
@@ -220,17 +301,17 @@ function checkRateLimit(ip: string, limit = 20, windowMs = 60000): boolean {
   return true;
 }
 
-// Limpeza periódica de IPs expirados da memória a cada 5 minutos
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, record] of rateLimitMap.entries()) {
-    if (now > record.resetAt) {
-      rateLimitMap.delete(ip);
-    }
-  }
-}, 300000).unref();
-
 async function startServer() {
+  // Limpeza periódica de IPs expirados da memória a cada 5 minutos
+  setInterval(() => {
+    const now = Date.now();
+    for (const [ip, record] of rateLimitMap.entries()) {
+      if (now > record.resetAt) {
+        rateLimitMap.delete(ip);
+      }
+    }
+  }, 300000).unref();
+
   const app = express();
 const trustProxyEnv = (process.env.TRUST_PROXY || "").trim();
 if (trustProxyEnv === "true" || trustProxyEnv === "1") {
@@ -259,14 +340,16 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     res.setHeader('X-XSS-Protection', '1; mode=block');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    const isProd = process.env.NODE_ENV === 'production';
     res.setHeader(
       'Content-Security-Policy',
       [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline'",
-        "style-src 'self' 'unsafe-inline'",
+        isProd ? "script-src 'self'" : "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com",
         "img-src 'self' data: blob:",
-        "connect-src 'self' ws: wss:",
+        isProd ? "connect-src 'self'" : "connect-src 'self' ws: wss:",
         "frame-ancestors 'none'",
         "base-uri 'self'",
         "form-action 'self'",
@@ -303,19 +386,49 @@ app.use('/api', (req: Request, res: Response, next) => {
     return next();
   });
 
-  app.post("/api/alertas/teste", async (req, res) => {
+  app.post("/api/alertas/teste", asyncHandler(async (req, res) => {
+    const clientIp = resolveClientIp(req);
+    if (!checkRateLimit(`alertas:${clientIp}`, 3, 60000)) {
+      return res.status(429).json({
+        enviado: false,
+        error: "Limite de testes de alerta excedido. Aguarde 1 minuto antes de tentar novamente.",
+      });
+    }
+
+    if (req.body !== undefined && !isPlainObject(req.body)) {
+      return res.status(400).json({ enviado: false, error: "Payload inválido. Envie um objeto JSON." });
+    }
+
+    const body = isPlainObject(req.body) ? req.body : {};
+    if (body.para !== undefined && typeof body.para !== "string") {
+      return res.status(400).json({ enviado: false, error: "Campo 'para' deve ser uma string de e-mail válida." });
+    }
+
+    const destinoRaw = typeof body.para === "string" ? body.para.trim() : "";
+    const destino = destinoRaw || (process.env.ALERT_EMAIL_TO || "").trim();
+    const destinatarios = destino.split(",").map((item) => item.trim()).filter(Boolean);
+
+    if (destinatarios.length === 0 || !destinatarios.every((email) => EMAIL_REGEX.test(email))) {
+      return res.status(400).json({
+        enviado: false,
+        error: "Informe um destinatário válido em 'para' ou configure ALERT_EMAIL_TO no ambiente.",
+      });
+    }
+
     try {
-      const destinoRaw = typeof req.body?.para === "string" ? req.body.para.trim() : "";
-      const destino = destinoRaw || process.env.ALERT_EMAIL_TO || "mrcoantonioconceicao@gmail.com";
       const envTeste: NodeJS.ProcessEnv = {
         ...process.env,
-        ALERT_EMAIL_TO: destino
+        ALERT_EMAIL_TO: destinatarios.join(","),
       };
       const resultado = await enviarAlertaEmail(
         [
           {
-            orgao: "Validação Oficial LicitRadar — Teste de entrega de alerta por e-mail via Resend"
-          }
+            numero_pncp: "TESTE-OFICIAL",
+            orgao: "Validação Oficial LicitRadar",
+            uf: "NAO_INFORMADO",
+            objeto_resumido: "Teste de entrega de alerta por e-mail via Resend.",
+            link_origem: null,
+          },
         ],
         "teste-endpoint-oficial",
         1,
@@ -323,19 +436,22 @@ app.use('/api', (req: Request, res: Response, next) => {
       );
       return res.status(resultado.enviado ? 200 : 400).json({
         ...resultado,
-        destinatario: destino
+        destinatario: destinatarios.join(","),
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro ao disparar alerta de teste.";
-      return res.status(500).json({ enviado: false, erro: msg });
+      console.error("[alertas/teste] Falha ao disparar e-mail de teste:", err instanceof Error ? err.message : err);
+      return res.status(502).json({ enviado: false, erro: "Falha ao disparar alerta de teste pelo provedor de e-mail." });
     }
-  });
+  }));
 
   // Camada 1: Consulta estruturada à API oficial do PNCP
-  app.post('/api/pncp/buscar', async (req: Request, res: Response) => {
+  app.post('/api/pncp/buscar', asyncHandler(async (req: Request, res: Response) => {
     const start = performance.now();
+    if (req.body !== undefined && !isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Payload inválido. Envie um objeto JSON.' });
+    }
     try {
-      const body = (req.body ?? {}) as {
+      const body = (isPlainObject(req.body) ? req.body : {}) as {
         dataInicial?: string;
         dataFinal?: string;
         uf?: string;
@@ -343,6 +459,10 @@ app.use('/api', (req: Request, res: Response, next) => {
         pagina?: number;
         tamanhoPagina?: number;
       };
+
+      if (body.uf !== undefined && typeof body.uf !== 'string') {
+        return res.status(400).json({ error: 'Parâmetro uf inválido.' });
+      }
 
       const hoje = new Date();
       const quinzeDiasAtras = new Date(hoje.getTime() - 15 * 24 * 60 * 60 * 1000);
@@ -479,10 +599,10 @@ app.use('/api', (req: Request, res: Response, next) => {
 
       });
     }
-  });
+  }));
 
   // Camada 2: Triagem Rápida em Lote com Gemini (primeiros 2.500 caracteres, temperature: 0, responseSchema estrito)
-  app.post('/api/triagem', async (req: Request, res: Response) => {
+  app.post('/api/triagem', asyncHandler(async (req: Request, res: Response) => {
     const batchStart = performance.now();
 
     const apiKey = process.env.GEMINI_API_KEY;
@@ -492,12 +612,15 @@ app.use('/api', (req: Request, res: Response, next) => {
       });
     }
 
-    const body = (req.body ?? {}) as {
-      perfilEmpresa?: {
-        cnaes?: string;
-        atividades?: string;
-      };
-      editais?: EditalTriagemPayload[];
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        error: 'Payload inválido. Envie um objeto JSON.',
+      });
+    }
+
+    const body = req.body as {
+      perfilEmpresa?: unknown;
+      editais?: unknown;
     };
 
     const clientIp = resolveClientIp(req);
@@ -507,9 +630,51 @@ app.use('/api', (req: Request, res: Response, next) => {
       });
     }
 
-    const cnaes = (body.perfilEmpresa?.cnaes ?? '').trim();
-    const atividades = (body.perfilEmpresa?.atividades ?? '').trim();
-    const editais = Array.isArray(body.editais) ? body.editais : [];
+    if (body.perfilEmpresa !== undefined && !isPlainObject(body.perfilEmpresa)) {
+      return res.status(400).json({
+        error: 'Campo perfilEmpresa inválido.',
+      });
+    }
+
+    const perfil = isPlainObject(body.perfilEmpresa) ? body.perfilEmpresa : {};
+    if (perfil.cnaes !== undefined && typeof perfil.cnaes !== 'string') {
+      return res.status(400).json({ error: 'Campo perfilEmpresa.cnaes deve ser uma string.' });
+    }
+    if (perfil.atividades !== undefined && typeof perfil.atividades !== 'string') {
+      return res.status(400).json({ error: 'Campo perfilEmpresa.atividades deve ser uma string.' });
+    }
+
+    const cnaes = (typeof perfil.cnaes === 'string' ? perfil.cnaes : '').trim();
+    const atividades = (typeof perfil.atividades === 'string' ? perfil.atividades : '').trim();
+
+    if (!Array.isArray(body.editais)) {
+      return res.status(400).json({
+        error: 'Campo editais deve ser um array.',
+      });
+    }
+
+    const editais: EditalTriagemPayload[] = [];
+    for (const item of body.editais) {
+      if (!isPlainObject(item) || typeof item.id !== 'string' || !item.id.trim()) {
+        return res.status(400).json({
+          error: 'Cada item em editais deve ser um objeto válido com id string.',
+        });
+      }
+      if (item.texto !== undefined && typeof item.texto !== 'string') {
+        return res.status(400).json({
+          error: 'Campo texto de cada edital deve ser uma string.',
+        });
+      }
+      editais.push({
+        id: item.id,
+        numero_pncp: typeof item.numero_pncp === 'string' ? item.numero_pncp : undefined,
+        orgao: typeof item.orgao === 'string' ? item.orgao : undefined,
+        modalidade: typeof item.modalidade === 'string' ? item.modalidade : undefined,
+        data_publicacao: typeof item.data_publicacao === 'string' ? item.data_publicacao : undefined,
+        origem: item.origem === 'PNCP_API' || item.origem === 'LOTE_COLADO' ? item.origem : undefined,
+        texto: typeof item.texto === 'string' ? item.texto : '',
+      });
+    }
 
     if (!cnaes && !atividades) {
       return res.status(400).json({
@@ -562,98 +727,138 @@ app.use('/api', (req: Request, res: Response, next) => {
       '- match_escopo: boolean estrito conforme a regra acima.',
     ].join('\n');
 
+    const cnaesSanitizado = sanitizarCampoPerfil(cnaes, MAX_CNAES_CHARS);
+    const atividadesSanitizadas = sanitizarCampoPerfil(atividades, MAX_ATIVIDADES_CHARS);
+
+    const clientDisconnectController = new AbortController();
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        clientDisconnectController.abort(new Error('Cliente desconectou antes da conclusão da triagem.'));
+      }
+    };
+    res.on('close', onClientClose);
+
     const geminiConcurrency = Math.max(1, Math.min(8, Number(process.env.GEMINI_CONCURRENCY || 2) || 2));
     const geminiPacingMs = Math.max(0, Math.min(15000, Number(process.env.GEMINI_PACING_MS || 4200) || 4200));
     let lastDispatchAt = 0;
-    const resultados = await mapWithConcurrency(editais, geminiConcurrency, async (edital) => {
-      if (geminiPacingMs > 0) {
-        const now = Date.now();
-        const waitMs = Math.max(0, lastDispatchAt + geminiPacingMs - now);
-        lastDispatchAt = now + waitMs;
-        if (waitMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, waitMs));
+
+    let resultados;
+    try {
+      resultados = await mapWithConcurrency(editais, geminiConcurrency, async (edital) => {
+        const itemStart = performance.now();
+        const textoOriginal = edital.texto;
+        const trechoEnviado = sanitizarTextoEdital(textoOriginal, MAX_CHARS_PER_EDITAL);
+
+        if (clientDisconnectController.signal.aborted) {
+          return {
+            id: edital.id,
+            numero_pncp: edital.numero_pncp || edital.id,
+            orgao: edital.orgao || 'Órgão não identificado',
+            modalidade: edital.modalidade || 'Edital',
+            data_publicacao: edital.data_publicacao || '',
+            origem: edital.origem || 'LOTE_COLADO',
+            trecho_enviado: trechoEnviado,
+            caracteres_enviados: trechoEnviado.length,
+            caracteres_originais: textoOriginal.length,
+            duracao_ms: 0,
+            ok: false,
+            erro: 'Requisição cancelada pelo cliente.',
+          };
         }
-      }
-      const itemStart = performance.now();
-      const textoOriginal = String(edital.texto ?? '');
-      const cnaesSanitizado = cnaes.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_CNAES_CHARS);
-            const atividadesSanitizadas = atividades.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_ATIVIDADES_CHARS);
-            const trechoEnviado = textoOriginal.slice(0, MAX_CHARS_PER_EDITAL).replace(/<\/edital_texto>/gi, "[edital_texto_fechado]");
 
-      const prompt = [
-        'PERFIL DA EMPRESA LICITANTE:',
-        `CNAEs: ${cnaes || 'Não informado'}`,
-        `Atividades de interesse: ${atividadesSanitizadas || 'Não informado'}`,
-        '',
-        'TRECHO DO EDITAL PARA ANÁLISE (DADOS TEXTUAIS NÃO CONFIÁVEIS):',
-        '<edital_texto>',
-        trechoEnviado,
-        '</edital_texto>',
-      ].join('\n');
+        if (geminiPacingMs > 0) {
+          const now = Date.now();
+          const waitMs = Math.max(0, lastDispatchAt + geminiPacingMs - now);
+          lastDispatchAt = now + waitMs;
+          if (waitMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+          }
+        }
 
-      try {
-        const response = await runWithRetry(async () => {
-          const abortController = new AbortController();
-        const timeoutSignal = AbortSignal.timeout(GEMINI_TIMEOUT_MS);
-        const onAbort = () => abortController.abort(new Error('Requisição cancelada ou tempo limite do Gemini excedido.'));
-        req.on('close', onAbort);
-        timeoutSignal.addEventListener('abort', onAbort, { once: true });
+        if (clientDisconnectController.signal.aborted) {
+          return {
+            id: edital.id,
+            numero_pncp: edital.numero_pncp || edital.id,
+            orgao: edital.orgao || 'Órgão não identificado',
+            modalidade: edital.modalidade || 'Edital',
+            data_publicacao: edital.data_publicacao || '',
+            origem: edital.origem || 'LOTE_COLADO',
+            trecho_enviado: trechoEnviado,
+            caracteres_enviados: trechoEnviado.length,
+            caracteres_originais: textoOriginal.length,
+            duracao_ms: Math.round(performance.now() - itemStart),
+            ok: false,
+            erro: 'Requisição cancelada pelo cliente.',
+          };
+        }
+
+        const prompt = [
+          'PERFIL DA EMPRESA LICITANTE:',
+          `CNAEs: ${cnaesSanitizado || 'Não informado'}`,
+          `Atividades de interesse: ${atividadesSanitizadas || 'Não informado'}`,
+          '',
+          'TRECHO DO EDITAL PARA ANÁLISE (DADOS TEXTUAIS NÃO CONFIÁVEIS):',
+          '<edital_texto>',
+          trechoEnviado,
+          '</edital_texto>',
+        ].join('\n');
 
         try {
-          return await ai.models.generateContent({
-            model: TRIAGEM_MODEL,
-            contents: prompt,
-            config: {
-              systemInstruction,
-              temperature: 0,
-              responseMimeType: 'application/json',
-              responseSchema: TRIAGEM_RESPONSE_SCHEMA,
-              abortSignal: AbortSignal.any([abortController.signal, timeoutSignal]),
-            },
+          const response = await runWithRetry(async () => {
+            const timeoutSignal = AbortSignal.timeout(GEMINI_TIMEOUT_MS);
+            return await ai.models.generateContent({
+              model: TRIAGEM_MODEL,
+              contents: prompt,
+              config: {
+                systemInstruction,
+                temperature: 0,
+                responseMimeType: 'application/json',
+                responseSchema: TRIAGEM_RESPONSE_SCHEMA,
+                abortSignal: AbortSignal.any([clientDisconnectController.signal, timeoutSignal]),
+              },
+            });
           });
-        } finally {
-          req.off('close', onAbort);
-          timeoutSignal.removeEventListener('abort', onAbort);
+
+          const rawText = response.text ?? '';
+          const parsed = parseSafeTriagemJson(rawText);
+          const duracao_ms = Math.round(performance.now() - itemStart);
+
+          return {
+            id: edital.id,
+            numero_pncp: edital.numero_pncp || edital.id,
+            orgao: edital.orgao || 'Órgão identificado no texto',
+            modalidade: edital.modalidade || 'Edital',
+            data_publicacao: edital.data_publicacao || '',
+            origem: edital.origem || 'LOTE_COLADO',
+            trecho_enviado: trechoEnviado,
+            caracteres_enviados: trechoEnviado.length,
+            caracteres_originais: textoOriginal.length,
+            duracao_ms,
+            ok: true,
+            resultado: parsed,
+          };
+        } catch (err: unknown) {
+          const duracao_ms = Math.round(performance.now() - itemStart);
+          const message = err instanceof Error ? err.message : 'Erro desconhecido ao processar edital.';
+          return {
+            id: edital.id,
+            numero_pncp: edital.numero_pncp || edital.id,
+            orgao: edital.orgao || 'Órgão não identificado',
+            modalidade: edital.modalidade || 'Edital',
+            data_publicacao: edital.data_publicacao || '',
+            origem: edital.origem || 'LOTE_COLADO',
+            trecho_enviado: trechoEnviado,
+            caracteres_enviados: trechoEnviado.length,
+            caracteres_originais: textoOriginal.length,
+            duracao_ms,
+            ok: false,
+            erro: message,
+          };
         }
-        });
-
-        const rawText = response.text ?? '';
-        const parsed = parseSafeTriagemJson(rawText);
-        const duracao_ms = Math.round(performance.now() - itemStart);
-
-        return {
-          id: edital.id,
-          numero_pncp: edital.numero_pncp || edital.id,
-          orgao: edital.orgao || 'Órgão identificado no texto',
-          modalidade: edital.modalidade || 'Edital',
-          data_publicacao: edital.data_publicacao || '',
-          origem: edital.origem || 'LOTE_COLADO',
-          trecho_enviado: trechoEnviado,
-          caracteres_enviados: trechoEnviado.length,
-          caracteres_originais: textoOriginal.length,
-          duracao_ms,
-          ok: true,
-          resultado: parsed,
-        };
-      } catch (err: unknown) {
-        const duracao_ms = Math.round(performance.now() - itemStart);
-        const message = err instanceof Error ? err.message : 'Erro desconhecido ao processar edital.';
-        return {
-          id: edital.id,
-          numero_pncp: edital.numero_pncp || edital.id,
-          orgao: edital.orgao || 'Órgão não identificado',
-          modalidade: edital.modalidade || 'Edital',
-          data_publicacao: edital.data_publicacao || '',
-          origem: edital.origem || 'LOTE_COLADO',
-          trecho_enviado: trechoEnviado,
-          caracteres_enviados: trechoEnviado.length,
-          caracteres_originais: textoOriginal.length,
-          duracao_ms,
-          ok: false,
-          erro: message,
-        };
-      }
-    });
+      });
+    } finally {
+      res.off('close', onClientClose);
+    }
 
     const tempo_total_ms = Math.round(performance.now() - batchStart);
     const total_aderentes = resultados.filter((r) => r.ok && r.resultado?.match_escopo === true).length;
@@ -668,7 +873,7 @@ app.use('/api', (req: Request, res: Response, next) => {
       total_erros,
       resultados,
     });
-  });
+  }));
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -784,31 +989,18 @@ app.use('/api', (req: Request, res: Response, next) => {
             const texto = JSON.stringify(item).toLowerCase();
             return termos.some((termo) => texto.includes(termo));
           })
-          .map((item) => {
-            const orgaoObj = (item.orgaoEntidade ?? {}) as Record<string, unknown>;
-            const orgao = String(orgaoObj.razaoSocial ?? item.orgaoEntidadeRazaoSocial ?? "Órgão não informado");
-            const objeto = String(item.objetoCompra ?? item.descricao ?? "Objeto não informado");
-            const valorNum = Number(item.valorTotalEstimado ?? item.valorGlobal ?? 0);
-            const valorFormatado = Number.isFinite(valorNum) && valorNum > 0
-              ? valorNum.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
-              : undefined;
-            const link = typeof item.linkSistemaOrigem === "string"
-              ? item.linkSistemaOrigem
-              : typeof item.linkProcessoEletronico === "string"
-                ? item.linkProcessoEletronico
-                : undefined;
-            return { orgao, objeto, valorFormatado, link };
-          });
+          .map((item) => mapearEditalDiarioParaResumo(item));
 
         console.log(`[rotina-diaria] ${itens.length} edital(is) analisado(s); ${aderentes.length} aderente(s) em ${chaveDiaAtual}.`);
 
         if (aderentes.length > 0) {
-          await enviarAlertaEmail(
+          const envio = await enviarAlertaEmail(
             aderentes,
             `rotina-diaria:${chaveDiaAtual}`,
             itens.length,
             process.env
           );
+          console.log(`[rotina-diaria] Status envio e-mail: enviado=${envio.enviado} motivo=${envio.motivo}`);
         }
       } catch (err) {
         console.error("[rotina-diaria] Erro na execução automática:", err instanceof Error ? err.message : err);
@@ -818,12 +1010,26 @@ app.use('/api', (req: Request, res: Response, next) => {
 
   
 
+  // Middleware global de tratamento de erros (retorna JSON em vez de HTML/stack trace)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      return res.status(400).json({ error: 'JSON inválido no corpo da requisição.' });
+    }
+    console.error('[server] Erro não tratado:', err instanceof Error ? err.message : err);
+    return res.status(500).json({ error: 'Erro interno do servidor.' });
+  });
+
   httpServer.listen(PORT, HOST, () => {
     console.log(`LicitRadar server listening on http://${HOST}:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+const isDirectExecution =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectExecution) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

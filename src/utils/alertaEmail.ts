@@ -2,10 +2,10 @@ import { sanitizarLinkOrigem } from "./pncp.ts";
 
 export interface EditalAderenteResumo {
   numero_pncp?: string;
-  orgao?: string;
+  orgao: string;
   uf?: string;
   valor_estimado?: number;
-  objeto_resumido?: string;
+  objeto_resumido: string;
   link_origem?: string | null;
 }
 
