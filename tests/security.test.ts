@@ -46,7 +46,9 @@ describe("Regras de segurança e validação do projeto", () => {
     );
     assert.equal(montarUrlPncp("invalido"), null);
     assert.equal(sanitizarLinkOrigem("javascript:alert(1)"), null);
-    assert.equal(sanitizarLinkOrigem("http://exemplo.gov.br/edital"), "http://exemplo.gov.br/edital");
+    assert.equal(sanitizarLinkOrigem("http://exemplo.gov.br/edital"), null);
+    assert.equal(sanitizarLinkOrigem("https://user:pass@exemplo.gov.br/edital"), null);
+    assert.equal(sanitizarLinkOrigem("https://exemplo.gov.br/edital"), "https://exemplo.gov.br/edital");
     const appSource = fs.readFileSync("src/App.tsx", "utf8");
     assert.match(appSource, /itensParaTriar\.slice\(0,\s*50\)/);
   });
