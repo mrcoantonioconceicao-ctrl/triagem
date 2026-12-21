@@ -123,6 +123,7 @@ curl -i -X POST http://localhost:3000/api/alertas/teste \
 | `POST` | `/api/alertas/teste` | Dispara um e-mail de validação via Resend para o destinatário informado (ou `ALERT_EMAIL_TO`). |
 | `POST` | `/api/pncp/buscar` | Realiza consulta estruturada na API oficial do PNCP. |
 | `POST` | `/api/triagem` | Executa a triagem de aderência sobre os editais retornados. |
+| `GET` | `/health` e `/api/health` | Health check leve (sem token): `200 { "status": "ok" }`. |
 
 ---
 
@@ -158,3 +159,15 @@ git push -u origin <sua-branch>
 Feito com foco em eficiência e automação na triagem de licitações públicas.
 
 </div>
+
+
+---
+
+## 🏭 Operação em Produção (Render)
+
+- **Build:** `npm ci --include=dev && npm run build` gera `dist/` (frontend Vite) e `server.js` (servidor Express compilado com esbuild, sem depender de `tsx` em produção).
+- **Start:** `npm start` executa `node server.js` com `NODE_ENV=production`, servindo `dist/` e a API no mesmo processo, na porta `PORT` da plataforma.
+- **Health check:** `GET /health` (e `/api/health`) retorna `200 { "status": "ok", "service": "licitradar" }`, sem token. O `render.yaml` usa `healthCheckPath: /api/health`.
+- **Variáveis:** cadastre no painel do Render todas as chaves de `.env.example` (nunca commite `.env`). Sem `API_ACCESS_TOKEN`, o servidor recusa iniciar em host não-local.
+- **URL de produção:** preencher aqui após confirmar o deploy no Render (ex.: `https://<servico>.onrender.com`) e validar `GET /health` + `POST /api/alertas/teste` com token.
+- **Rotina diária:** roda no próprio processo (`ALERT_CRON_HOUR`/`ALERT_CRON_MINUTE`/`ALERT_TIMEZONE`); em plano free que hiberna, prefira um Cron Job externo chamando a API com o token.
