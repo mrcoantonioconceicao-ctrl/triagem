@@ -487,9 +487,11 @@ if (trustProxyEnv === "true" || trustProxyEnv === "1") {
     console.warn('[SEC-01] API_ACCESS_TOKEN possui menos de 24 caracteres; recomenda-se token com maior entropia.');
   }
 
-  app.get("/api/health", (_req, res) => {
+  const healthHandler = (_req: Request, res: Response) => {
     res.status(200).json({ status: "ok", service: "licitradar" });
-  });
+  };
+  app.get("/api/health", healthHandler);
+  app.get("/health", healthHandler);
 
   app.use('/api', (req: Request, res: Response, next) => {
     if (!API_ACCESS_TOKEN) {
