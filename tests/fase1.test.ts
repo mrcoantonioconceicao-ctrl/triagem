@@ -125,13 +125,16 @@ describe("Fase 1 — Testes HTTP de integração do servidor", () => {
     }
   });
 
-  it("GET /api/health responde 200 sem token e aplica CSP compatível com Google Fonts (A-01)", async () => {
+  it("GET /api/health responde 200 sem token e aplica CSP sem origens externas, com WASM do widget (A-01/LR-06)", async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     const csp = res.headers.get("content-security-policy") || "";
-    assert.match(csp, /https:\/\/fonts\.googleapis\.com/);
-    assert.match(csp, /font-src 'self' https:\/\/fonts\.gstatic\.com/);
-    assert.match(csp, /script-src 'self'(?! 'unsafe-inline')/);
+    // LR-06: fontes do sistema, nenhuma origem externa na CSP.
+    assert.doesNotMatch(csp, /https?:\/\//);
+    assert.match(csp, /font-src 'self' data:/);
+    assert.match(csp, /script-src 'self' 'wasm-unsafe-eval'(?! 'unsafe-inline')/);
+    assert.match(csp, /worker-src 'self' blob:/);
+    assert.match(csp, /frame-ancestors 'none'/);
   });
 
   it("JSON malformado retorna 400 em JSON em vez de HTML/stack trace (M-01)", async () => {

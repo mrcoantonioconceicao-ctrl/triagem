@@ -98,6 +98,12 @@ test('seção 4: opções passadas ao CompressorWidget.mount usam exclusivamente
   assert.equal(mountCalls[0].selector, COMPRESSOR_MOUNT_SELECTOR);
   assert.deepEqual(mountCalls[0].options, COMPRESSOR_MOUNT_OPTIONS);
 
+  // LR-04: a API real do widget lê tema/idioma (não theme/locale).
+  assert.equal(mountCalls[0].options.tema, 'escuro');
+  assert.equal(mountCalls[0].options.idioma, 'pt-BR');
+  assert.equal('theme' in mountCalls[0].options, false);
+  assert.equal('locale' in mountCalls[0].options, false);
+
   for (const key of ['wasmUrl', 'wasmGlueUrl', 'dictUrl'] as const) {
     const val = mountCalls[0].options[key];
     assert.equal(val.startsWith('/compressor/wasm/'), true, `${key} deve apontar para /compressor/wasm/.`);
