@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "status": "ready",
+  "target": "web",
+  "dictId": 1,
+  "dictDefaultEnabled": "auto-cutoff",
+  "dictPolicy": "auto-cutoff",
+  "dictCutoffBytes": 65536,
+  "dictCriterionGainPct": 5,
+  "files": {
+    "motor_poc_bg.wasm": {
+      "bytes": 739999,
+      "sha256": "34d356cc24f04c60e75a54bd12788b6fcf6bd322400a6681ba6cf6ccf150766a",
+      "source": "crates/motor-poc/pkg-web/motor_poc_bg.wasm"
+    },
+    "motor_poc.js": {
+      "bytes": 14015,
+      "sha256": "8c270a48b4693a342efb2e907ceaead24e0c3a6eaa85cbd2edc5dba4407ce31b",
+      "source": "crates/motor-poc/pkg-web/motor_poc.js"
+    },
+    "niche-v1.dict": {
+      "bytes": 32768,
+      "sha256": "6f71589c1da9b68f0165543116f39551f72602c04d94657967d62fb4c148bb09",
+      "source": "scripts/train-dict.mjs (seed CORPUS_SEED ^ 0xD1C7)"
+    }
+  }
+}
