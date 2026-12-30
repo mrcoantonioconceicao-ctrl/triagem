@@ -16,6 +16,7 @@ import {
   StatusBuscaPNCP,
 } from './components/BuscaFiltroSection';
 import { PainelTriagemSection } from './components/PainelTriagemSection';
+import { ArquivoVerificavelSection } from './components/ArquivoVerificavelSection';
 import { DetalheDrawer, ImportarLoteModal } from './components/EditalModalDrawer';
 import { RadarMonitorBar } from './components/RadarMonitorBar';
 import {
@@ -793,6 +794,9 @@ export default function App() {
             setTriadoInspecionado(item);
           }}
         />
+
+        {/* 4. Arquivo verificável (.cljson) — widget local carregado sob demanda */}
+        <ArquivoVerificavelSection />
       </main>
 
       <footer className="border-t border-slate-800/80 py-5 mt-8">
