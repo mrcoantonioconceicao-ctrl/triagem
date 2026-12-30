@@ -8,16 +8,16 @@ export interface CompressorMountOptions {
   wasmUrl: string;
   wasmGlueUrl: string;
   dictUrl: string;
-  theme: 'dark';
-  locale: 'pt-BR';
+  tema: 'escuro';
+  idioma: 'pt-BR';
 }
 
 export const COMPRESSOR_MOUNT_OPTIONS: CompressorMountOptions = {
   wasmUrl: '/compressor/wasm/motor_poc_bg.wasm',
   wasmGlueUrl: '/compressor/wasm/motor_poc.js',
   dictUrl: '/compressor/wasm/niche-v1.dict',
-  theme: 'dark',
-  locale: 'pt-BR',
+  tema: 'escuro',
+  idioma: 'pt-BR',
 };
 
 export interface CompressorWidgetGlobal {
